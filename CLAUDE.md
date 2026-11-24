@@ -83,6 +83,15 @@ cd frontend && npx playwright test --ui                 # E2E with interactive U
 - `ifup` / `ifdown` — bypasses vpn-client, creates catch-all routes
 - `conntrack -D` — breaks active connections
 
+## No Real Network Data or PII in the Repo
+
+**The repo is public. Nothing from the live network goes into a tracked file or a commit message.** That covers code, comments, tests, fixtures, docs and commit messages. Live values are fine in chat, logs and local gitignored files.
+
+- **Never commit**: real IPs or subnets (WAN address/subnet, ISP IPv6 prefixes, modem, VPN-pushed ranges, work hosts and DNS, reserved LAN IPs of real devices), real MAC addresses, hostnames, device names, WiFi SSIDs, company/employer names, VPN server hostnames, domains, usernames, emails or people's names.
+- **Use example values instead**: IPs from `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` (public) or `10.0.x.x` (private), and `2001:db8::/32` for IPv6. Use MACs like `aa:bb:cc:dd:ee:01`, keeping a real MAC's first octet only when a test needs its locally-administered bit. Use names like `corp.example`, `vpn.example.com`, `Example-PC`, `Work-WiFi`, "Alice".
+- The app's own design constants (`10.250.N.x` split-VPN veths, GL's default `192.168.8.1`/`192.168.9.x` LANs, fwmarks, table numbers) are fine.
+- Before every commit and push, scan the diff and the message for live values (`git diff --cached | grep -E '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+|([0-9a-f]{2}:){5}'`) and replace anything real. If a real value is already pushed, scrub the history (`git filter-repo --replace-text`) and force-push.
+
 ## Design System Rules
 
 See [docs/internals/design-system.md](docs/internals/design-system.md) for the full Sentry-inspired reference and [docs/internals/design-tokens.md](docs/internals/design-tokens.md) for the token catalog.
