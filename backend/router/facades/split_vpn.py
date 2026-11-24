@@ -40,6 +40,7 @@ from consts import (
     SPLITVPN_DIR,
     SPLITVPN_DNSMASQ_SNIPPET,
     SPLITVPN_FWD_CHAIN,
+    SPLITVPN_NAT_CHAIN,
     SPLITVPN_IPSET_PREFIX,
     SPLITVPN_MARK_BASE,
     SPLITVPN_MASK,
@@ -376,6 +377,9 @@ def build_routing_commands(instances: list[dict]) -> list[str]:
         f"iptables -D FORWARD -j {SPLITVPN_FWD_CHAIN} 2>/dev/null; true",
         f"iptables -N {SPLITVPN_FWD_CHAIN} 2>/dev/null; true",
         f"iptables -F {SPLITVPN_FWD_CHAIN}",
+        f"iptables -t nat -D POSTROUTING -j {SPLITVPN_NAT_CHAIN} 2>/dev/null; true",
+        f"iptables -t nat -N {SPLITVPN_NAT_CHAIN} 2>/dev/null; true",
+        f"iptables -t nat -F {SPLITVPN_NAT_CHAIN}",
     ]
     for slot in range(SPLITVPN_MAX):
         mark, table = slot_mark(slot), slot_table(slot)
@@ -419,6 +423,12 @@ def build_routing_commands(instances: list[dict]) -> list[str]:
             f"iptables -A {SPLITVPN_FWD_CHAIN} -o {n['host_if']} -m mark --mark {mark}/{SPLITVPN_MASK} -j ACCEPT",
             f"iptables -A {SPLITVPN_FWD_CHAIN} -i {n['host_if']} -s {n['ns_ip']} -j ACCEPT",
             f"iptables -A {SPLITVPN_FWD_CHAIN} -i {n['host_if']} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+            # The router's own traffic into the namespace (dnsmasq → VPN DNS)
+            # must come from the veth address: a WAN-sourced query is answered
+            # into the tunnel when the VPN pushes a range covering the WAN
+            # (e.g. pushed 10.0.0.0/22 vs WAN 10.0.1.0/24), so it times out.
+            f"iptables -t nat -A {SPLITVPN_NAT_CHAIN} -o {n['host_if']} -m addrtype --src-type LOCAL "
+            f"! -s {n['host_ip']} -j SNAT --to-source {n['host_ip']}",
         ]
         # The VPN's DNS servers are only reachable through the tunnel; dnsmasq
         # queries them from the router itself, so give them a host route.
@@ -432,11 +442,13 @@ def build_routing_commands(instances: list[dict]) -> list[str]:
         cmds += [
             f"iptables -t mangle -I ROUTE_POLICY 1 -j {SPLITVPN_CHAIN}",
             f"iptables -I FORWARD 1 -j {SPLITVPN_FWD_CHAIN}",
+            f"iptables -t nat -I POSTROUTING 1 -j {SPLITVPN_NAT_CHAIN}",
         ]
     else:
         cmds += [
             f"iptables -t mangle -X {SPLITVPN_CHAIN} 2>/dev/null; true",
             f"iptables -X {SPLITVPN_FWD_CHAIN} 2>/dev/null; true",
+            f"iptables -t nat -X {SPLITVPN_NAT_CHAIN} 2>/dev/null; true",
         ]
     return cmds
 

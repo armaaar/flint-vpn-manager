@@ -106,6 +106,7 @@ SPLITVPN_TABLE_BASE = 1010           # slot N → table 1010 + N
 SPLITVPN_PRIORITY = 90               # before bypass (100) and tunnels (6000)
 SPLITVPN_CHAIN = "FVPN_SPLITVPN"
 SPLITVPN_FWD_CHAIN = "FVPN_SPLITVPN_FWD"
+SPLITVPN_NAT_CHAIN = "FVPN_SPLITVPN_NAT"
 SPLITVPN_IPSET_PREFIX = "fvpn_sv"    # fvpn_sv{N}_dst
 SPLITVPN_DIR = "/etc/fvpn/splitvpn"
 SPLITVPN_BIN_DIR = "/etc/fvpn/splitvpn/bin"

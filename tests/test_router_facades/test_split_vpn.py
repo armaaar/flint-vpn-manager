@@ -95,6 +95,14 @@ class TestRoutingCommands:
         assert "ip route add blackhole default metric 10000 table 1010" in joined
         assert "ip route replace default via 10.250.0.2 dev fvsv0h table 1010" in joined
 
+    def test_router_traffic_into_namespace_uses_veth_source(self):
+        joined = "\n".join(build_routing_commands([self._inst()]))
+        assert ("iptables -t nat -A FVPN_SPLITVPN_NAT -o fvsv0h -m addrtype --src-type LOCAL "
+                "! -s 10.250.0.1 -j SNAT --to-source 10.250.0.1") in joined
+        assert "iptables -t nat -I POSTROUTING 1 -j FVPN_SPLITVPN_NAT" in joined
+        empty = "\n".join(build_routing_commands([]))
+        assert "iptables -t nat -X FVPN_SPLITVPN_NAT" in empty
+
     def test_dns_servers_routed_through_namespace(self):
         joined = "\n".join(build_routing_commands([self._inst()]))
         assert "ip route replace 10.0.0.53/32 via 10.250.0.2 dev fvsv0h" in joined

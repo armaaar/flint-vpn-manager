@@ -62,6 +62,12 @@ through Proton — corporate gateways often block VPN exit IPs.
 
 The VPN's DNS servers get host routes `/32 via 10.250.N.2` so dnsmasq (on
 the router) can query them through the tunnel.
+The router's own traffic into the namespace is SNATed to `10.250.N.1`
+(nat chain `FVPN_SPLITVPN_NAT`, `-o fvsvNh --src-type LOCAL`). Seen live:
+dnsmasq sometimes sent work-DNS queries from the WAN address
+(e.g. `10.0.1.20`). When a pushed route covers the WAN subnet (e.g. pushed
+`10.0.0.0/22`, WAN `10.0.1.0/24`), the namespace routes the replies into the
+tunnel, so about 4 in 5 lookups timed out on clients.
 
 ## Client specifics (Barracuda 5.3.10: daemon + CLI)
 
