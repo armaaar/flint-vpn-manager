@@ -194,9 +194,9 @@ would otherwise break, both seen live:
   work domains, but their traffic isn't marked (wrong source), so they can't
   reach them.
 
-With the kill switch on, everything else from the group stays blocked while
-Proton is down (GL's `iif br-… blackhole` rule). The split VPN's prio-90 rule
-comes first, so work traffic still flows.
+While Proton is disconnected, the group's other traffic leaves through the WAN
+directly (GL drops the disabled rule's kill switch too; seen live 2026-11-24).
+Work traffic still takes the split VPN's prio-90 rule.
 
 ## rp_filter on the host veth must be 0
 
