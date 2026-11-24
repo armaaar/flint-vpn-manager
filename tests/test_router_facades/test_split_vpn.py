@@ -76,6 +76,20 @@ class TestRoutingCommands:
         assert "ip rule add fwmark 0xa000/0xf000 lookup 1010 priority 90" in joined
         assert "iptables -t mangle -I ROUTE_POLICY 1 -j FVPN_SPLITVPN" in joined
 
+    def test_own_source_set_survives_group_tunnel_down(self):
+        # GL empties src_mac_<tunnel> while the group's tunnel is down; the
+        # slot's own MAC set keeps the work traffic flowing.
+        cmds = build_routing_commands([self._inst(src_macs=["AA:BB:CC:DD:EE:01", "bad; reboot"])])
+        joined = "\n".join(cmds)
+        assert "ipset create fvpn_sv0_src hash:mac -exist" in joined
+        assert "ipset add fvpn_sv0_src aa:bb:cc:dd:ee:01 -exist" in joined
+        assert "reboot" not in joined
+        assert ("iptables -t mangle -A FVPN_SPLITVPN -m set --match-set fvpn_sv0_src src "
+                "-m set --match-set fvpn_sv0_dst dst -j MARK --set-xmark 0xa000/0xf000") in joined
+        # created only after the old one was destroyed by the per-slot cleanup
+        assert cmds.index("ipset destroy fvpn_sv0_src 2>/dev/null; true") < \
+            cmds.index("ipset create fvpn_sv0_src hash:mac -exist")
+
     def test_fails_closed_with_blackhole(self):
         joined = "\n".join(build_routing_commands([self._inst()]))
         assert "ip route add blackhole default metric 10000 table 1010" in joined

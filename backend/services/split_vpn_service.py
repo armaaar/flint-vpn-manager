@@ -432,6 +432,7 @@ class SplitVpnService:
             return
         group_map = build_group_ipset_map(self.router)
         iface_map = self._dnsmasq_iface_map()
+        members = self._group_members()
         instances = []
         for v in vpns:
             cidrs = list(v.get("cidrs") or [])
@@ -440,12 +441,37 @@ class SplitVpnService:
             instances.append({
                 "slot": v["slot"],
                 "group_ipsets": [group_map[g] for g in v["group_ids"] if g in group_map],
+                "src_macs": sorted({m for m, g in members.items() if g in v["group_ids"]}),
                 "cidrs": cidrs,
                 "dns_servers": list(v.get("pushed_dns") or []),
                 "domains": list(v.get("domains") or []),
-                "dnsmasq_ifaces": sorted({iface_map[g] for g in v["group_ids"] if g in iface_map}),
+                # "main" too: while a VPN group's tunnel is down its devices'
+                # DNS falls back to the main dnsmasq (the tunnel's instance
+                # is gone), and work names must still resolve.
+                "dnsmasq_ifaces": sorted({iface_map[g] for g in v["group_ids"] if g in iface_map}
+                                         | {"main"}),
             })
         self.router.split_vpn.apply_routing(instances)
+
+    def _group_members(self) -> dict[str, str]:
+        """mac → profile_id for every assigned device.
+
+        Kernel WG/OpenVPN members come from the route_policy ``from_mac``
+        list, which (unlike GL's ``src_mac_*`` ipset) survives a disconnect.
+        """
+        from router.ipset_ops import IpsetOps
+        from services.device_service import DeviceService
+        import persistence.profile_store as ps
+        try:
+            return DeviceService(self.router, IpsetOps(self.router)).resolve_assignments(ps.load())
+        except Exception as e:
+            log.warning(f"Split VPN: could not resolve group members: {e}")
+            return {}
+
+    def on_assignment_changed(self) -> None:
+        """A device moved between groups: refresh the split VPNs' device sets."""
+        if any(v.get("enabled") and v.get("group_ids") for v in self._vpns()):
+            self.reapply_all()
 
     def _dnsmasq_iface_map(self) -> dict[str, str]:
         """profile_id → dnsmasq instance serving that group's devices."""

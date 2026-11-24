@@ -61,6 +61,7 @@ _SAFE_LOGIN_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,128}$")
 _SAFE_DOMAIN_RE = re.compile(
     r"^[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?)*$"
 )
+_MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 _SAFE_IPSET_RE = re.compile(r"^[A-Za-z0-9_]{1,31}$")
 _SAFE_IFACE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
 _TUNNEL_MODES = ("TCP", "UDP", "HYBRID")
@@ -82,6 +83,16 @@ def slot_table(slot: int) -> int:
 
 def slot_ipset(slot: int) -> str:
     return f"{SPLITVPN_IPSET_PREFIX}{slot}_dst"
+
+
+def slot_src_ipset(slot: int) -> str:
+    """Slot's own source set (``hash:mac``) of the groups' member devices.
+
+    GL's ``src_mac_<tunnel>`` sets are emptied while a group's tunnel is
+    disconnected, so they can't be the only source match: the split VPN must
+    keep working for a group whose Proton tunnel is down.
+    """
+    return f"{SPLITVPN_IPSET_PREFIX}{slot}_src"
 
 
 def slot_names(slot: int) -> dict:
@@ -353,8 +364,10 @@ def build_routing_commands(instances: list[dict]) -> list[str]:
     """Shell commands that (re)build all host-side split-VPN plumbing.
 
     Each instance dict: ``slot``, ``group_ipsets`` (MAC ipset names),
-    ``cidrs`` (destinations), ``dns_servers`` (VPN DNS, routed via the
-    namespace). Idempotent: safe to run on every firewall reload.
+    ``src_macs`` (the groups' member devices, kept in the slot's own set so
+    the VPN works while a group's tunnel is down), ``cidrs`` (destinations),
+    ``dns_servers`` (VPN DNS, routed via the namespace). Idempotent: safe to
+    run on every firewall reload.
     """
     cmds: list[str] = [
         f"iptables -t mangle -D ROUTE_POLICY -j {SPLITVPN_CHAIN} 2>/dev/null; true",
@@ -369,6 +382,8 @@ def build_routing_commands(instances: list[dict]) -> list[str]:
         cmds += [
             f"while ip rule del fwmark {mark}/{SPLITVPN_MASK} lookup {table} 2>/dev/null; do :; done",
             f"ip route flush table {table} 2>/dev/null; true",
+            # unreferenced now that the chain is flushed; recreated per instance
+            f"ipset destroy {slot_src_ipset(slot)} 2>/dev/null; true",
         ]
 
     for inst in instances:
@@ -381,7 +396,14 @@ def build_routing_commands(instances: list[dict]) -> list[str]:
         ]
         for cidr in sorted({c for c in (normalize_cidr(x) for x in inst.get("cidrs", [])) if c}):
             cmds.append(f"ipset add {ipset} {cidr} -exist")
-        for gset in inst.get("group_ipsets", []):
+        src_set = slot_src_ipset(slot)
+        cmds += [
+            f"ipset create {src_set} hash:mac -exist",
+            f"ipset flush {src_set}",
+        ]
+        for mac in sorted({m.lower() for m in inst.get("src_macs", []) if _MAC_RE.match(m.lower())}):
+            cmds.append(f"ipset add {src_set} {mac} -exist")
+        for gset in [*inst.get("group_ipsets", []), src_set]:
             if not _SAFE_IPSET_RE.match(gset):
                 continue
             cmds.append(
@@ -438,8 +460,6 @@ def build_dnsmasq_snippet(entries: list[dict]) -> str:
         lines.append(f"ipset=/{path}/{slot_ipset(_check_slot(e['slot']))}")
     return "\n".join(lines) + "\n"
 
-
-_MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 
 
 def build_presence_command(gateway_ips: list[str]) -> str:

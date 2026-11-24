@@ -33,7 +33,9 @@ def env():
     with patch.object(svc_mod, "sm") as sm, \
          patch.object(svc_mod, "_expected_runtime_hashes",
                       return_value={**hashes, "qemu-x86_64": "localbuild"}), \
-         patch("persistence.profile_store.load", return_value=PROFILES):
+         patch("persistence.profile_store.load", return_value=PROFILES), \
+         patch.object(SplitVpnService, "_group_members",
+                      return_value={"aa:bb:cc:dd:ee:01": "g_work", "aa:bb:cc:dd:ee:02": "g_off"}):
         sm.get_config.side_effect = lambda: config
         sm.update_config.side_effect = update_config
         sm.unlock.return_value = {"proton_user": "x"}
@@ -101,9 +103,20 @@ class TestReapply:
         (instances,), _ = env["router"].split_vpn.apply_routing.call_args
         inst = instances[0]
         assert inst["group_ipsets"] == ["src_mac_305"]
+        # members of the VPN's groups only, independent of the tunnel's ipset
+        assert inst["src_macs"] == ["aa:bb:cc:dd:ee:01"]
         assert set(inst["cidrs"]) == {"10.50.0.0/16", "10.0.0.0/8"}
         assert inst["dns_servers"] == ["10.0.0.53"]
-        assert inst["dnsmasq_ifaces"] == ["wgclient5"]
+        # main dnsmasq too: it serves the group while its tunnel is down
+        assert inst["dnsmasq_ifaces"] == ["main", "wgclient5"]
+
+    def test_assignment_change_reapplies_only_with_active_vpns(self, env):
+        env["svc"].on_assignment_changed()
+        env["router"].split_vpn.apply_routing.assert_not_called()
+        _create(env)
+        env["router"].split_vpn.apply_routing.reset_mock()
+        env["svc"].on_assignment_changed()
+        env["router"].split_vpn.apply_routing.assert_called_once()
 
     def test_pushed_routes_can_be_ignored(self, env):
         vpn = _create(env, use_pushed_routes=False)

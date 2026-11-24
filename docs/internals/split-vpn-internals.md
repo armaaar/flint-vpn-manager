@@ -41,15 +41,16 @@ unit-tested), `backend/services/split_vpn_service.py`, `backend/routes/split_vpn
 | Namespace / veth | `fvpn_svN`, host `fvsvNh` (`10.250.N.1/30`) ↔ ns `fvsvNn` (`10.250.N.2/30`) |
 | fwmark / table / rule prio | `0xA000 + N·0x1000` / `1010+N` / `90` (before bypass 100 and tunnels 6000) |
 | Destination ipset | `fvpn_svN_dst` (`hash:net`) |
+| Source ipset | `fvpn_svN_src` (`hash:mac`): the groups' member MACs, see "Group tunnel down" |
 | Mangle chain | `FVPN_SPLITVPN`, jumped from `ROUTE_POLICY` position 1 (like `FVPN_BYPASS`) |
 | Filter chain | `FVPN_SPLITVPN_FWD`, jumped from `FORWARD` position 1 |
 | Files | `/etc/fvpn/splitvpn/bin/{qemu-x86_64,barracudavpn,barracudavpn-daemon}`, `/etc/fvpn/splitvpn/svctl.sh`, `/etc/fvpn/splitvpn/svN/{barracudavpn.toml,daemon.log,connect.log}` (dir root-owned, 0700) |
 | Daemon run dir | `/tmp/fvsvNrun`, bind-mounted over `/run` inside the namespace (socket `barracudavpn/daemon.sock`) |
 | Persistence | firewall include `fvpn_splitvpn` → `/etc/fvpn/splitvpn_rules.sh` (reload=1); everything under `/etc/fvpn/` is in the sysupgrade keep-list |
-| DNS | `fvpn-splitvpn.conf` in the group's dnsmasq conf-dir (`/tmp/dnsmasq.d.<wgclientN|protonwgN>` or `/tmp/dnsmasq.d` for NoVPN): `server=/dom/<VPN DNS>` + `ipset=/dom/fvpn_svN_dst` |
+| DNS | `fvpn-splitvpn.conf` in the group's dnsmasq conf-dir (`/tmp/dnsmasq.d.<wgclientN|protonwgN>`) **and always** the main `/tmp/dnsmasq.d`: `server=/dom/<VPN DNS>` + `ipset=/dom/fvpn_svN_dst` |
 
 Packet path: LAN device → `ROUTE_POLICY` → `FVPN_SPLITVPN` marks if
-`src ∈ group MAC ipset` **and** `dst ∈ fvpn_svN_dst` → tunnel chains skip
+`src ∈ group MAC ipset or fvpn_svN_src` **and** `dst ∈ fvpn_svN_dst` → tunnel chains skip
 marked packets → `ip rule fwmark … lookup 1010+N` → `default via 10.250.N.2
 dev fvsvNh` → namespace → `tap0` (MASQUERADE) → work network. Replies come
 back the same way; `fvsvNh` has `rp_filter=0` because the reply
@@ -172,6 +173,30 @@ Python (no `ar`/`tar` binaries needed) and uploads with
 sha256-checked; qemu against the local `.sha256` when present) and
 `local_files: {barracuda_archive, qemu}` (which install sources exist
 locally; the UI names the missing ones).
+
+## Group tunnel down ("Proton off, work VPN on")
+
+A group can disconnect its Proton tunnel and keep using the split VPN. Two things
+would otherwise break, both seen live:
+
+- **GL empties `src_mac_<tunnel>`** when a kernel WG/OpenVPN rule is disabled
+  (`from_mac` in UCI stays). Matching only that set leaves the tunnel up but
+  unused. So each slot also matches its own `fvpn_svN_src` (`hash:mac`),
+  filled from the group members (`DeviceService.resolve_assignments`: UCI
+  `from_mac` + proton-wg store) on every `reapply_all`, in the firewall
+  include too, and refreshed after each device assignment
+  (`on_assignment_changed`, called from `PUT /api/devices/<mac>/profile`).
+  The group-ipset rule is kept as well, so a device the tracker auto-assigns
+  works right away while the tunnel is up.
+- **The tunnel's dnsmasq instance disappears** with the tunnel, and the group's
+  DNS falls back to the main dnsmasq. The snippet is therefore always written to
+  `/tmp/dnsmasq.d` too. Side effect: other main-dnsmasq clients can resolve the
+  work domains, but their traffic isn't marked (wrong source), so they can't
+  reach them.
+
+With the kill switch on, everything else from the group stays blocked while
+Proton is down (GL's `iif br-… blackhole` rule). The split VPN's prio-90 rule
+comes first, so work traffic still flows.
 
 ## rp_filter on the host veth must be 0
 
