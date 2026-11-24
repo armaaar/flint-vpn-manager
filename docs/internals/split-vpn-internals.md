@@ -26,8 +26,8 @@ unit-tested), `backend/services/split_vpn_service.py`, `backend/routes/split_vpn
   tunnel interface and wants to rewrite `/etc/resolv.conf`. Inside `fvpn_sv<N>`
   none of that can affect the router. Namespace DNS (`/etc/netns/fvpn_svN/resolv.conf`)
   is **public resolvers (1.1.1.1, 9.9.9.9)**, never the WAN's: company VPNs
-  can push private ranges that overlap the home side (seen live: the gateway
-  pushed `10.0.0.0/22` while the WAN is `10.0.1.0/24` with the modem's
+  can push private ranges that overlap the home side (seen live, e.g. the gateway
+  pushes `10.0.0.0/22` while the WAN is `10.0.1.0/24` with the modem's
   DNS at `10.0.1.1`), which would send the client's own lookups into the tunnel.
 - **Fail closed.** Each slot's table has `blackhole default metric 10000`
   under the veth route, and the namespace's FORWARD policy is DROP except

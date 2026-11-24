@@ -279,7 +279,7 @@ done
 EOF
   mkdir -p /etc/netns/$NS
   # Public resolvers, never the WAN's: company VPNs often push private
-  # ranges that overlap the home LAN (seen: 10.0.0.0/22 vs a 10.0.1.1
+  # ranges that overlap the home LAN (e.g. 10.0.0.0/22 vs a 10.0.1.1
   # modem), which would route the client's own lookups into the tunnel.
   printf 'nameserver 1.1.1.1\nnameserver 9.9.9.9\n' > /etc/netns/$NS/resolv.conf
   # route the namespace's own (outer) connection out of the WAN
