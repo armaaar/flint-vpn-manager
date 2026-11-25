@@ -113,7 +113,62 @@ SPLITVPN_BIN_DIR = "/etc/fvpn/splitvpn/bin"
 SPLITVPN_CTL = "/etc/fvpn/splitvpn/svctl.sh"
 SPLITVPN_SCRIPT_PATH = "/etc/fvpn/splitvpn_rules.sh"
 SPLITVPN_DNSMASQ_SNIPPET = "fvpn-splitvpn.conf"
-SPLITVPN_TYPES = ("barracuda",)
+SPLITVPN_TYPES = ("barracuda", "netextender")
+SPLITVPN_DEFAULT_PORTS = {"barracuda": 691, "netextender": 4433}
+
+# Router-side runtime for SonicWall NetExtender (SSL VPN, e.g. SonicOS on
+# TCP 4433). SonicWall ships a native ARM64 Linux build (Go binaries linked
+# against glibc only); the router is musl, so Debian's arm64 glibc loader +
+# the few libraries they need run alongside (``ld-linux-aarch64.so.1
+# --library-path``). nxcli needs a TTY, so util-linux ``script`` (same glibc)
+# gives it a pty. Everything is public and downloaded on install (sha256-
+# pinned) into SPLITVPN_RUNTIME_DIR as a cache. ``fallback`` = Debian
+# snapshot by file SHA-1, for when the point release leaves the pool.
+SPLITVPN_NX_BIN_DIR = "/etc/fvpn/splitvpn/bin/nx"
+SPLITVPN_NETEXTENDER = {
+    "archives": {
+        "netextender": {
+            "file": "NetExtender-linux-arm64-10.3.6-39.tar.gz",
+            "url": "https://software.sonicwall.com/NetExtender/NetExtender-linux-arm64-10.3.6-39.tar.gz",
+            "sha256": "4e9d35d4b28cc175260689661f0ed25b8068bfda27563a2f0ce04c16d38ef5d9",
+        },
+        "libc6": {
+            "file": "libc6_2.36-9+deb12u14_arm64.deb",
+            "url": "https://deb.debian.org/debian/pool/main/g/glibc/libc6_2.36-9+deb12u14_arm64.deb",
+            "fallback": "https://snapshot.debian.org/file/85af57bf1f9fa075163e51c99d9536154c21ab7e",
+            "sha256": "01f4330719fd4f65580e16ea5a0527f372fca750e8f588d26deaf09f2d3b1cf4",
+        },
+        "bsdutils": {
+            "file": "bsdutils_2.38.1-5+deb12u3_arm64.deb",
+            "url": "https://deb.debian.org/debian/pool/main/u/util-linux/bsdutils_2.38.1-5+deb12u3_arm64.deb",
+            "fallback": "https://snapshot.debian.org/file/82348391996505929d0da0697de1ab2915352736",
+            "sha256": "d3aef8318c0d72d06141968a764a544a4f41a7cc10e4a87fd2ef932d6557b5ef",
+        },
+    },
+    # router file name -> (archive, member, sha256)
+    "files": {
+        "NEService": ("netextender", "netextender/NEService",
+                      "ef764b99a79da18fb058cdab19d8e9555a950a71b040de9d76d21fd4b8646f7d"),
+        "nxcli": ("netextender", "netextender/nxcli",
+                  "5a012619447a135f251b75544e7623324f73b797546ed4dd2c5ede34bb4e07c4"),
+        "script": ("bsdutils", "./usr/bin/script",
+                   "77a3717414494616e6402d8c9b41ce36f8a3d383e40d33fec84d6260fb950e75"),
+        "ld-linux-aarch64.so.1": ("libc6", "./lib/aarch64-linux-gnu/ld-linux-aarch64.so.1",
+                                  "17538b8f9889a470c061f69a8fea8124da89627311cd16546c133a89f09056df"),
+        "libc.so.6": ("libc6", "./lib/aarch64-linux-gnu/libc.so.6",
+                      "e4ac8ae1d81e4865e3aadedb962879cf9415903b3f2ba81ec75e9962b86ab8b0"),
+        "libresolv.so.2": ("libc6", "./lib/aarch64-linux-gnu/libresolv.so.2",
+                           "5f3769c75e5eca6ff14f2c7a22bcc8cfeeef31da9545434a281a5fdd1f66d6f0"),
+        "libpthread.so.0": ("libc6", "./lib/aarch64-linux-gnu/libpthread.so.0",
+                            "434dcd27f22fc8bf236c0c00541a1e503d302aa796c333729a2cd15a4cfe4814"),
+        "libdl.so.2": ("libc6", "./lib/aarch64-linux-gnu/libdl.so.2",
+                       "e5e9474a683596d59cc9e13246bc83878433e53c3befbabd73e3da9ccb5fe174"),
+        "libnss_dns.so.2": ("libc6", "./lib/aarch64-linux-gnu/libnss_dns.so.2",
+                            "1f23a0638ddb93ea254f3344662962a33ef741dcf727295057e693067225de62"),
+        "libnss_files.so.2": ("libc6", "./lib/aarch64-linux-gnu/libnss_files.so.2",
+                              "9428264b6eacbb8467b51d1234ef669830ef85ca93dc8edba98d200d0d7c927f"),
+    },
+}
 
 # Router-side runtime for the Barracuda (TINA) client, installed from local
 # files in SPLITVPN_RUNTIME_DIR (gitignored) — the 5.3.x client isn't publicly

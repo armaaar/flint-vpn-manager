@@ -1,6 +1,7 @@
 """Split VPN Service — CRUD, credentials, runtime install and tunnel control.
 
-A split VPN is a third-party VPN (currently Barracuda CloudGen / TINA) that
+A split VPN is a third-party VPN (Barracuda CloudGen / TINA, or SonicWall
+NetExtender SSL VPN) that
 runs on the router and carries only selected destinations for selected
 groups; the groups keep their Proton tunnel for everything else. See
 ``router/facades/split_vpn.py`` for the router-side design and
@@ -39,11 +40,19 @@ from consts import (
     PROTO_WIREGUARD_TLS,
     SPLITVPN_MAX,
     SPLITVPN_BARRACUDA,
+    SPLITVPN_DEFAULT_PORTS,
+    SPLITVPN_NETEXTENDER,
     SPLITVPN_QEMU_FILE,
     SPLITVPN_RUNTIME_DIR,
     SPLITVPN_TYPES,
 )
-from router.facades.split_vpn import build_client_toml, normalize_cidr, _SAFE_DOMAIN_RE
+from router.facades.split_vpn import (
+    _SAFE_DOMAIN_RE,
+    build_client_toml,
+    build_nx_conf,
+    normalize_cidr,
+    normalize_fingerprint,
+)
 from vpn.totp import parse_totp, seconds_left, totp_code
 
 if TYPE_CHECKING:
@@ -54,7 +63,8 @@ log = logging.getLogger("flintvpn")
 _CONNECTED_STATES = {"CONNECTED", "ESTABLISHED", "UP", "ONLINE"}
 _EDITABLE = ("name", "server", "port", "tunnel_mode", "username", "group_ids",
              "domains", "cidrs", "use_pushed_routes", "enabled", "auto_connect", "secret_ref",
-             "connect_mode", "presence_macs", "presence_grace_min", "yield_to_device_tunnel")
+             "connect_mode", "presence_macs", "presence_grace_min", "yield_to_device_tunnel",
+             "login_domain", "cert_sha256")
 _MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 _CONNECT_MODES = ("always", "presence")
 _SECRET_REF_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -172,26 +182,29 @@ class SplitVpnService:
             st = None
             if live:
                 try:
-                    st = self.router.split_vpn.status(v["slot"])
+                    st = self.router.split_vpn.status(v["slot"], v.get("type", "barracuda"))
                     st["connected"] = _is_connected(st)
                 except Exception as e:
                     st = {"state": "UNKNOWN", "error": str(e), "connected": False}
             vpns.append(self._public(v, st))
         return {"vpns": vpns, "runtime": self.runtime_status(), "max": SPLITVPN_MAX}
 
-    def runtime_status(self) -> dict:
+    def runtime_status(self, vpn_type: str | None = None) -> dict:
+        """Runtime state per client type ({type: {...}}), or one type's."""
+        if vpn_type is None:
+            return {t: self.runtime_status(t) for t in SPLITVPN_TYPES}
         try:
-            hashes = self.router.split_vpn.runtime_status()
+            hashes = self.router.split_vpn.runtime_status(vpn_type)
         except Exception as e:
             return {"installed": False, "error": str(e)}
-        expected = _expected_runtime_hashes()
+        expected = _expected_runtime_hashes(vpn_type)
         files = {}
         for name, want in expected.items():
             # qemu has no fixed hash (local build): present is enough if the
             # local build artefact is gone
             files[name] = (hashes.get(name) == want) if want else bool(hashes.get(name))
         return {"installed": all(files.values()), "files": files,
-                "local_files": _local_runtime_state()}
+                "local_files": _local_runtime_state(vpn_type)}
 
     # ── CRUD ──────────────────────────────────────────────────────────────
 
@@ -201,13 +214,16 @@ class SplitVpnService:
         free = [s for s in range(SPLITVPN_MAX) if s not in used]
         if not free:
             raise ValueError(f"At most {SPLITVPN_MAX} split VPNs are supported")
+        vpn_type = data.get("type") or "barracuda"
+        if vpn_type not in SPLITVPN_TYPES:
+            raise ValueError(f"Unsupported VPN type: {vpn_type}")
         vpn = {
             "id": f"sv_{uuid.uuid4().hex[:8]}",
-            "type": data.get("type", "barracuda"),
+            "type": vpn_type,
             "slot": free[0],
             "name": "",
             "server": "",
-            "port": 691,
+            "port": SPLITVPN_DEFAULT_PORTS[vpn_type],
             "tunnel_mode": "TCP",
             "username": "",
             "group_ids": [],
@@ -221,12 +237,12 @@ class SplitVpnService:
             "presence_macs": [],
             "presence_grace_min": 5,
             "yield_to_device_tunnel": True,
+            "login_domain": "",
+            "cert_sha256": "",
             "pushed_routes": [],
             "pushed_dns": [],
         }
         self._apply_fields(vpn, data)
-        if vpn["type"] not in SPLITVPN_TYPES:
-            raise ValueError(f"Unsupported VPN type: {vpn['type']}")
         if vpn["secret_ref"]:
             creds = self._credentials(vpn)   # fail early if SOPS can't supply them
             if not creds.get("password"):
@@ -288,14 +304,21 @@ class SplitVpnService:
         if ref and not _SECRET_REF_RE.match(ref):
             raise ValueError("SOPS secret reference may only contain letters, digits, '_' and '-'")
         vpn["secret_ref"] = ref or None
+        vpn_type = vpn.get("type") or "barracuda"
         vpn["server"] = str(vpn.get("server", "")).strip()
         vpn["tunnel_mode"] = str(vpn.get("tunnel_mode") or "TCP").upper()
-        vpn["port"] = int(vpn.get("port") or 691)
+        vpn["port"] = int(vpn.get("port") or SPLITVPN_DEFAULT_PORTS.get(vpn_type, 691))
+        vpn["login_domain"] = str(vpn.get("login_domain") or "").strip()
+        pin = normalize_fingerprint(vpn.get("cert_sha256") or "")
+        if pin is None:
+            raise ValueError("Certificate pin must be a SHA-256 fingerprint (64 hex digits)")
+        vpn["cert_sha256"] = pin
         if not vpn["name"]:
             raise ValueError("name is required")
         if not vpn["username"] and not vpn["secret_ref"]:
             raise ValueError("username is required")
-        build_client_toml(vpn)  # validates server / port / mode
+        # validates server / port / mode (Barracuda) or domain / pin (NetExtender)
+        build_nx_conf(vpn) if vpn_type == "netextender" else build_client_toml(vpn)
         vpn["group_ids"] = self._validate_groups(vpn.get("group_ids") or [])
         domains = []
         for d in vpn.get("domains") or []:
@@ -378,12 +401,19 @@ class SplitVpnService:
                 if left < _MIN_CODE_LIFETIME:
                     time.sleep(left + 0.5)
                 otp = totp_code(totp)
-            if not self.runtime_status().get("installed"):
+            vpn_type = vpn.get("type", "barracuda")
+            if not self.runtime_status(vpn_type).get("installed"):
                 raise ValueError("The VPN client runtime is not installed on the router")
             self.router.split_vpn.write_client_config(vpn["slot"], vpn)
             log.info(f"Split VPN '{vpn['name']}' connecting")
-            result = self.router.split_vpn.connect(vpn["slot"], creds["username"], password, otp)
+            result = self.router.split_vpn.connect(vpn["slot"], creds["username"], password, otp, vpn_type)
             result["connected"] = _is_connected(result)
+            if result.get("error"):
+                log.warning(f"Split VPN '{vpn['name']}': {result['error']}")
+            # trust on first use: remember the gateway certificate we saw
+            if vpn_type == "netextender" and result.get("cert_sha256") and not vpn.get("cert_sha256"):
+                self._set_field(vpn_id, "cert_sha256", result["cert_sha256"])
+                log.info(f"Split VPN '{vpn['name']}': pinned server certificate sha256={result['cert_sha256']}")
             if result["connected"]:
                 self._record_pushed(vpn_id, result)
                 self._backoff.pop(vpn_id, None)
@@ -408,6 +438,13 @@ class SplitVpnService:
     def get_log(self, vpn_id: str) -> dict:
         vpn = self._find(vpn_id)
         return {"log": self.router.split_vpn.connect_log(vpn["slot"], 200)}
+
+    def _set_field(self, vpn_id: str, key: str, value) -> None:
+        vpns = self._vpns()
+        for v in vpns:
+            if v["id"] == vpn_id:
+                v[key] = value
+        self._save_vpns(vpns)
 
     def _record_pushed(self, vpn_id: str, status: dict) -> None:
         vpns = self._vpns()
@@ -557,7 +594,7 @@ class SplitVpnService:
             if not (creds.get("password") and creds.get("totp")):
                 continue
             try:
-                st = self.router.split_vpn.status(v["slot"])
+                st = self.router.split_vpn.status(v["slot"], v.get("type", "barracuda"))
             except Exception as e:
                 log.warning(f"Split VPN '{v['name']}' status check failed: {e}")
                 continue
@@ -661,7 +698,37 @@ class SplitVpnService:
 
     # ── Runtime install ───────────────────────────────────────────────────
 
-    def install_runtime(self) -> dict:
+    def install_runtime(self, vpn_type: str = "barracuda") -> dict:
+        """Install a client type's runtime on the router (see the helpers)."""
+        if vpn_type == "netextender":
+            return self._install_netextender_runtime()
+        if vpn_type != "barracuda":
+            raise ValueError(f"Unsupported VPN type: {vpn_type}")
+        return self._install_barracuda_runtime()
+
+    def _install_netextender_runtime(self) -> dict:
+        """Download (or reuse the cached copies in ``runtime/``), verify and
+        upload SonicWall NetExtender + Debian glibc + ``script``.
+
+        Every archive and every extracted file is sha256-pinned in
+        ``consts.SPLITVPN_NETEXTENDER``.
+        """
+        spec = SPLITVPN_NETEXTENDER
+        archives = {key: _fetch_pinned(a) for key, a in spec["archives"].items()}
+        files = {}
+        for name, (key, member, want) in spec["files"].items():
+            data = _extract_member(spec["archives"][key]["file"], archives[key], member)
+            if hashlib.sha256(data).hexdigest() != want:
+                raise ValueError(f"Checksum mismatch for extracted {name}")
+            files[name] = data
+        for name, data in files.items():
+            log.info(f"Split VPN runtime (NetExtender): uploading {name} ({len(data)} bytes)")
+            self.router.split_vpn.install_runtime_file(name, data, "netextender")
+        status = self.runtime_status("netextender")
+        log.info(f"Split VPN NetExtender runtime installed: {status}")
+        return status
+
+    def _install_barracuda_runtime(self) -> dict:
         """Verify the local runtime files and upload them to the router.
 
         Needs, in ``runtime/`` (or the repo root / ~/Downloads for the
@@ -697,7 +764,7 @@ class SplitVpnService:
             log.info(f"Split VPN runtime: uploading {name} ({len(data)} bytes)")
             self.router.split_vpn.install_runtime_file(name, data)
         self.router.exec(f"rm -f /etc/fvpn/splitvpn/bin/*53 /etc/fvpn/splitvpn/bin/qemu-x86_64-flint")
-        status = self.runtime_status()
+        status = self.runtime_status("barracuda")
         log.info(f"Split VPN runtime installed: {status}")
         return status
 
@@ -728,18 +795,54 @@ def _find_barracuda_archive():
     return None
 
 
-def _expected_runtime_hashes() -> dict:
+def _expected_runtime_hashes(vpn_type: str = "barracuda") -> dict:
+    if vpn_type == "netextender":
+        return {n: h for n, (_, _, h) in SPLITVPN_NETEXTENDER["files"].items()}
     expected = {n: h for n, (_, h) in SPLITVPN_BARRACUDA["files"].items()}
     sha_file = _runtime_dir() / f"{SPLITVPN_QEMU_FILE}.sha256"
     expected["qemu-x86_64"] = sha_file.read_text().split()[0] if sha_file.is_file() else None
     return expected
 
 
-def _local_runtime_state() -> dict:
+def _local_runtime_state(vpn_type: str = "barracuda") -> dict:
+    if vpn_type == "netextender":
+        # downloaded on install when missing; True = cached locally
+        return {k: (_runtime_dir() / a["file"]).is_file()
+                for k, a in SPLITVPN_NETEXTENDER["archives"].items()}
     return {
         "barracuda_archive": bool(_find_barracuda_archive()),
         "qemu": (_runtime_dir() / SPLITVPN_QEMU_FILE).is_file(),
     }
+
+
+def _fetch_pinned(archive: dict) -> bytes:
+    """Cached file in ``runtime/`` or a download, sha256-checked either way.
+    Downloads are cached for the next install."""
+    import urllib.request
+
+    path = _runtime_dir() / archive["file"]
+    if path.is_file():
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() == archive["sha256"]:
+            return data
+        log.warning(f"Split VPN runtime: cached {path.name} has the wrong checksum, downloading again")
+    last_err = None
+    for url in [archive["url"], *([archive["fallback"]] if archive.get("fallback") else [])]:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "flint-vpn-manager"})
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                data = resp.read()
+        except OSError as e:
+            last_err = e
+            log.warning(f"Split VPN runtime: download of {archive['file']} from {url} failed: {e}")
+            continue
+        if hashlib.sha256(data).hexdigest() != archive["sha256"]:
+            last_err = ValueError(f"Checksum mismatch for downloaded {archive['file']}")
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return data
+    raise ValueError(f"Could not get {archive['file']}: {last_err}")
 
 
 def _extract_member(url: str, data: bytes, member: str) -> bytes:

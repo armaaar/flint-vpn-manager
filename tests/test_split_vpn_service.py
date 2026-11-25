@@ -139,7 +139,7 @@ class TestConnect:
         }
         res = env["svc"].connect(vpn["id"], " 123456 ")
         assert res["connected"] is True
-        env["router"].split_vpn.connect.assert_called_with(0, "alice", "pw", "123456")
+        env["router"].split_vpn.connect.assert_called_with(0, "alice", "pw", "123456", "barracuda")
         stored = env["config"]["split_vpns"]["vpns"][0]
         assert stored["pushed_routes"] == ["10.0.0.0/8"]
         assert stored["pushed_dns"] == ["10.0.0.53"]
@@ -151,7 +151,7 @@ class TestConnect:
              patch.object(svc_mod, "totp_code", return_value="654321") as code:
             env["svc"].connect(vpn["id"])
         assert code.call_args.args[0]["secret"] == "JBSWY3DPEHPK3PXP"
-        env["router"].split_vpn.connect.assert_called_with(0, "alice", "pw", "654321")
+        env["router"].split_vpn.connect.assert_called_with(0, "alice", "pw", "654321", "barracuda")
 
     def test_waits_for_fresh_window_when_code_about_to_expire(self, env):
         vpn = _create(env)
@@ -253,7 +253,7 @@ class TestSopsCredentials:
             with patch.object(svc_mod, "seconds_left", return_value=25), \
                  patch.object(svc_mod, "totp_code", return_value="111222"):
                 env["svc"].connect(vpn["id"])
-        env["router"].split_vpn.connect.assert_called_with(0, "bob", "sops-pw", "111222")
+        env["router"].split_vpn.connect.assert_called_with(0, "bob", "sops-pw", "111222", "barracuda")
 
     def test_sops_error_surfaces_as_value_error(self, env):
         with patch.object(svc_mod.sops, "split_vpn_credentials",
@@ -284,7 +284,7 @@ class TestRuntime:
 
     def test_status_requires_every_runtime_file(self, env):
         env["router"].split_vpn.runtime_status.return_value = {"qemu-x86_64": "localbuild"}
-        st = env["svc"].runtime_status()
+        st = env["svc"].runtime_status("barracuda")
         assert st["installed"] is False
         assert st["files"]["barracudavpn-daemon"] is False
 
@@ -360,3 +360,60 @@ class TestPresenceMode:
         pub = env["svc"].get_overview(live=False)["vpns"][0]
         assert pub["auto_state"]["state"] == "standby"
         assert pub["connect_mode"] == "presence" and pub["presence_macs"] == [self.LAPTOP]
+
+
+class TestNetExtender:
+    PIN = "ab" * 32
+
+    def _create(self, env, **kw):
+        return _create(env, type="netextender", login_domain="ad.example.com", **kw)
+
+    def test_create_defaults_port_and_keeps_login_domain(self, env):
+        vpn = self._create(env)
+        assert vpn["type"] == "netextender" and vpn["port"] == 4433
+        assert vpn["login_domain"] == "ad.example.com" and vpn["cert_sha256"] == ""
+
+    def test_rejects_unknown_type(self, env):
+        with pytest.raises(ValueError, match="Unsupported"):
+            _create(env, type="wireguard")
+
+    def test_connect_pins_certificate_on_first_use(self, env):
+        vpn = self._create(env)
+        env["router"].split_vpn.connect.return_value = {
+            "state": "CONNECTED", "ip": "10.9.9.9", "cert_sha256": self.PIN}
+        env["svc"].connect(vpn["id"], "123456")
+        env["router"].split_vpn.connect.assert_called_with(0, "alice", "pw", "123456", "netextender")
+        env["router"].split_vpn.runtime_status.assert_called_with("netextender")
+        assert env["config"]["split_vpns"]["vpns"][0]["cert_sha256"] == self.PIN
+
+    def test_connect_keeps_existing_pin(self, env):
+        vpn = self._create(env, cert_sha256="cd" * 32)
+        env["router"].split_vpn.connect.return_value = {
+            "state": "DOWN", "cert_sha256": self.PIN, "error": "server certificate changed"}
+        res = env["svc"].connect(vpn["id"], "123456")
+        assert res["connected"] is False
+        assert env["config"]["split_vpns"]["vpns"][0]["cert_sha256"] == "cd" * 32
+
+    def test_runtime_status_keyed_by_type(self, env):
+        st = env["svc"].runtime_status()
+        assert set(st) == {"barracuda", "netextender"}
+
+    def test_install_verifies_extracted_files(self, env):
+        with patch.object(svc_mod, "_fetch_pinned", return_value=b"x"), \
+             patch.object(svc_mod, "_extract_member", return_value=b"tampered"):
+            with pytest.raises(ValueError, match="Checksum mismatch"):
+                env["svc"].install_runtime("netextender")
+        env["router"].split_vpn.install_runtime_file.assert_not_called()
+
+    def test_install_uploads_every_file(self, env):
+        files = svc_mod.SPLITVPN_NETEXTENDER["files"]
+        by_member = {member: name for name, (_, member, _) in files.items()}
+        fake = {name: f"data-{name}".encode() for name in files}
+        hashes = {name: __import__("hashlib").sha256(d).hexdigest() for name, d in fake.items()}
+        patched = {name: (a, m, hashes[name]) for name, (a, m, _) in files.items()}
+        with patch.dict(svc_mod.SPLITVPN_NETEXTENDER, {"files": patched}), \
+             patch.object(svc_mod, "_fetch_pinned", return_value=b"archive"), \
+             patch.object(svc_mod, "_extract_member", side_effect=lambda f, d, m: fake[by_member[m]]):
+            env["svc"].install_runtime("netextender")
+        uploaded = {c.args[0] for c in env["router"].split_vpn.install_runtime_file.call_args_list}
+        assert uploaded == set(files)

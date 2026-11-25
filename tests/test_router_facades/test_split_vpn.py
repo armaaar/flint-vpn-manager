@@ -267,3 +267,69 @@ ipv4 2 tcp 6 300 ESTABLISHED src=10.250.0.2 dst=203.0.113.10 sport=6 dport=691 s
         from router.facades.split_vpn import build_presence_command
         cmd = build_presence_command(["203.0.113.10", "not-an-ip"])
         assert "dst=(203\\.0\\.113\\.10) " in cmd and "not-an-ip" not in cmd
+
+
+class TestNetExtender:
+    PIN = "e2" * 32
+
+    def test_nx_conf_is_shell_quoted(self):
+        from router.facades.split_vpn import build_nx_conf
+        conf = build_nx_conf({"server": "vpn.example.com", "port": 4433,
+                              "login_domain": "ad.example.com", "cert_sha256": self.PIN.upper()})
+        assert "NX_HOST=vpn.example.com" in conf
+        assert "NX_PORT=4433" in conf
+        assert "NX_DOMAIN=ad.example.com" in conf
+        assert f"NX_PIN={self.PIN}" in conf
+        assert build_nx_conf({"server": "vpn.example.com"}).count("NX_PIN=''") == 1
+
+    @pytest.mark.parametrize("cfg", [
+        {"server": "vpn.example.com; reboot"},
+        {"server": "vpn.example.com", "login_domain": "ad.example.com$(reboot)"},
+        {"server": "vpn.example.com", "cert_sha256": "abc"},
+        {"server": "vpn.example.com", "port": 70000},
+    ])
+    def test_nx_conf_rejects_bad_values(self, cfg):
+        from router.facades.split_vpn import build_nx_conf
+        with pytest.raises(ValueError):
+            build_nx_conf(cfg)
+
+    def test_normalize_fingerprint(self):
+        from router.facades.split_vpn import normalize_fingerprint
+        colon = ":".join(["E2"] * 32)
+        assert normalize_fingerprint(colon) == self.PIN
+        assert normalize_fingerprint("") == ""
+        assert normalize_fingerprint("zz" * 32) is None
+
+    def test_write_config_switches_file_by_type(self, ssh, uci):
+        RouterSplitVpn(uci, ssh).write_client_config(1, {"type": "netextender", "server": "vpn.example.com"})
+        written = {c.args[0] for c in ssh.write_file.call_args_list}
+        assert written == {"/etc/fvpn/splitvpn/sv1/nx.conf"}
+        assert any("rm -f" in c.args[0] and "barracudavpn.toml" in c.args[0] for c in ssh.exec.call_args_list)
+
+    def test_ctl_script_nx_branch(self):
+        script = build_ctl_script()
+        assert "NXB=/etc/fvpn/splitvpn/bin/nx" in script
+        assert "is_nx && { nx_start" in script
+        # secrets reach the CLI through the pty shell's environment, never the command string
+        assert '-p \\"\\$NXPW\\"' in script
+        assert "openssl x509 -noout -fingerprint -sha256" in script
+        assert 'ERR: server certificate changed' in script
+
+    def test_connect_reports_cert_and_error(self, ssh, uci):
+        def exec_(cmd, *a, **k):
+            if "svctl.sh start" in cmd:
+                return f"CERT: {self.PIN}\nERR: server certificate changed\n"
+            return ""
+        ssh.exec.side_effect = exec_
+        res = RouterSplitVpn(uci, ssh).connect(1, "alice", "pw", "123456", "netextender")
+        assert res["cert_sha256"] == self.PIN
+        assert res["error"] == "server certificate changed"
+
+    def test_runtime_status_uses_nx_dir(self, ssh, uci):
+        ssh.exec.return_value = "abc  nxcli\n"
+        assert RouterSplitVpn(uci, ssh).runtime_status("netextender") == {"nxcli": "abc"}
+        assert "cd /etc/fvpn/splitvpn/bin/nx" in ssh.exec.call_args.args[0]
+
+    def test_scrub_log_strips_terminal_codes(self):
+        from router.facades.split_vpn import _scrub_log
+        assert _scrub_log("\x1b[2KAuthenticating...\r\n") == "Authenticating...\n"

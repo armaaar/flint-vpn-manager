@@ -74,4 +74,5 @@ def api_split_vpn_runtime():
 @split_vpn_bp.route("/api/split-vpns/runtime/install", methods=["POST"])
 @require_unlocked
 def api_install_split_vpn_runtime():
-    return _run(_svc().install_runtime)
+    data = request.get_json(silent=True) or {}
+    return _run(_svc().install_runtime, data.get("type") or "barracuda")
