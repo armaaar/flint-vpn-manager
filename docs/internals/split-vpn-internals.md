@@ -38,7 +38,8 @@ unit-tested), `backend/services/split_vpn_service.py`, `backend/routes/split_vpn
   DNS at `10.0.1.1`), which would send the client's own lookups into the tunnel.
 - **Fail closed.** Each slot's table has `blackhole default metric 10000`
   under the veth route, and the namespace's FORWARD policy is DROP except
-  veth→`tun+`/`tap+` (5.3 creates an L3 `tap0`). Work traffic is dropped
+  veth→`tun+`/`tap+`/`snwl+` (Barracuda 5.3 creates an L3 `tap0`, NetExtender
+  `snwl_ssltunnel`). Work traffic is dropped
   when the tunnel is down — never sent through Proton or the WAN.
 
 ## Router layout (slot N = 0..3)
@@ -173,8 +174,45 @@ through the namespace; everything else from the Work group goes via Proton.
   `--always-trust` alone would accept from anyone.
 - **Login domain** (`login_domain`) is the SonicWall authentication domain
   (nxcli `-d`, e.g. an AD domain), not one of the DNS split domains.
-- **Status**: `nxcli status` ("NetExtender is connected/disconnected.") and
-  `nxcli status -f` (JSON), parsed loosely by `parse_nx_status`.
+- **Status**: `nxcli status -f` (JSON: `ipv4`, `nameServers`, `routesv4`,
+  `tunnelAll`, no state field), then `nxcli status` ("NetExtender has been
+  connected." / "is disconnected."), parsed by `parse_nx_status`. Native, so
+  a status call takes <0.1 s. NEService uses ~16 MB RSS.
+- **Tunnel-all servers.** SonicOS pushes `0.0.0.0/1` + `128.0.0.0/1`
+  (`tunnelAll: true`) when the gateway routes everything. Routing those
+  would divert the groups' entire traffic, so `parse_nx_status` drops them,
+  and the service never routes a pushed route broader than /8 for any type
+  (`_MIN_PUSHED_PREFIX`, `tunnel_all` is recorded on the VPN). Such a VPN
+  only carries its configured **domains** (resolved by its DNS) and **ranges**.
+  Split-horizon DNS helps here: the company domain resolves to internal
+  addresses through the tunnel.
+
+### Verified live (2026-11-25)
+
+SonicOS gateway on TCP 4433, AD login domain, TOTP: login + 2FA + tunnel in
+~5 s, running in slot 1 next to the Barracuda VPN in slot 0, both carrying
+the same group. The server pushed tunnel-all and two DNS servers; the company
+domain was configured as a split domain plus three internal /24s. Split DNS
+works through the router's dnsmasq (internal names → internal addresses,
+the gateway name → its public address), TCP to the domain controllers
+works from the LAN path (veth → namespace → `snwl_ssltunnel`), and all rules
+survive `firewall reload`. The gateway's certificate had expired; the pin
+learned on first connect is what protects the connection.
+
+## The VPN gateway is never routed into its own tunnel
+
+With split-horizon DNS the gateway's own name often sits under the routed
+domain (`vpn.corp.example` resolves to an internal address through the tunnel).
+If its address landed in the slot's destination set, a group device running
+its own client would try to reach the gateway through the router's tunnel. So
+for every VPN:
+
+- its server's public IPs (resolved on the app host, cached 10 min) are added
+  to `fvpn_svN_dst` as **`nomatch`** entries, which win over covering ranges.
+  dnsmasq's later `ipset add` of the same /32 fails (already present), so the
+  exclusion holds;
+- when the server name is under one of its domains, the dnsmasq snippet adds
+  `server=/<server>/#`, so it keeps resolving through the normal upstream.
 
 ## Data
 

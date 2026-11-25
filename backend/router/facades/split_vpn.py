@@ -11,11 +11,12 @@ Router layout per slot ``N`` (0..SPLITVPN_MAX-1)::
                ──► ip rule prio 90 fwmark → table 1010+N
                ──► default via 10.250.N.2 dev fvsvNh   (veth into namespace)
                    blackhole default metric 10000      (fail closed)
-    netns fvpn_svN:  fvsvNn ──FORWARD──► tun0 (client tunnel) + MASQUERADE
+    netns fvpn_svN:  fvsvNn ──FORWARD──► tun/tap/snwl (client tunnel) + MASQUERADE
                      the client's own connection leaves via 10.250.N.1 → WAN
 
-The VPN client (Barracuda ``barracudavpn``, x86-64 only) runs inside the
-namespace under ``qemu-x86_64`` user-mode emulation, so whatever routes it
+The VPN client runs inside the namespace: Barracuda ``barracudavpn``
+(x86-64 only) under ``qemu-x86_64`` user-mode emulation, or SonicWall
+NetExtender natively through a bundled glibc. Whatever routes it
 installs stay inside the namespace and can never touch the router's own
 routing. Inside the namespace FORWARD only allows veth→tun, so when the
 tunnel is down work traffic is dropped instead of leaking via WAN.
