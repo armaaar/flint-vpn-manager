@@ -2,8 +2,15 @@
 
 A **split VPN** is a third-party VPN that runs on the router and carries only
 selected destinations for selected groups; those groups keep their Proton
-tunnel for everything else. First (and only) type: **Barracuda CloudGen
-Firewall** (proprietary TINA protocol, TCP/UDP 691), e.g. a company VPN.
+tunnel for everything else. Two client types:
+
+- **Barracuda CloudGen Firewall** (`barracuda`, proprietary TINA protocol,
+  TCP/UDP 691), x86 client under qemu, see below.
+- **SonicWall NetExtender** (`netextender`, SSL VPN, e.g. SonicOS on TCP 4433),
+  SonicWall's native ARM64 client, see "NetExtender" below.
+
+Several split VPNs (one per slot) run at the same time, each in its own
+namespace, next to the group's Proton tunnel or without it.
 
 Code: `backend/router/facades/split_vpn.py` (router side, pure builders are
 unit-tested), `backend/services/split_vpn_service.py`, `backend/routes/split_vpn.py`,
@@ -44,7 +51,7 @@ unit-tested), `backend/services/split_vpn_service.py`, `backend/routes/split_vpn
 | Source ipset | `fvpn_svN_src` (`hash:mac`): the groups' member MACs, see "Group tunnel down" |
 | Mangle chain | `FVPN_SPLITVPN`, jumped from `ROUTE_POLICY` position 1 (like `FVPN_BYPASS`) |
 | Filter chain | `FVPN_SPLITVPN_FWD`, jumped from `FORWARD` position 1 |
-| Files | `/etc/fvpn/splitvpn/bin/{qemu-x86_64,barracudavpn,barracudavpn-daemon}`, `/etc/fvpn/splitvpn/svctl.sh`, `/etc/fvpn/splitvpn/svN/{barracudavpn.toml,daemon.log,connect.log}` (dir root-owned, 0700) |
+| Files | `/etc/fvpn/splitvpn/bin/{qemu-x86_64,barracudavpn,barracudavpn-daemon}` (Barracuda), `/etc/fvpn/splitvpn/bin/nx/` (NetExtender + glibc), `/etc/fvpn/splitvpn/svctl.sh`, `/etc/fvpn/splitvpn/svN/{barracudavpn.toml or nx.conf,daemon.log,connect.log}` (dir root-owned, 0700; the config file name tells svctl the slot's type) |
 | Daemon run dir | `/tmp/fvsvNrun`, bind-mounted over `/run` inside the namespace (socket `barracudavpn/daemon.sock`) |
 | Persistence | firewall include `fvpn_splitvpn` → `/etc/fvpn/splitvpn_rules.sh` (reload=1); everything under `/etc/fvpn/` is in the sysupgrade keep-list |
 | DNS | `fvpn-splitvpn.conf` in the group's dnsmasq conf-dir (`/tmp/dnsmasq.d.<wgclientN|protonwgN>`) **and always** the main `/tmp/dnsmasq.d`: `server=/dom/<VPN DNS>` + `ipset=/dom/fvpn_svN_dst` |
@@ -107,7 +114,7 @@ tunnel, so about 4 in 5 lookups timed out on clients.
 - **busybox gotchas** hit in svctl: `sleep` takes whole seconds only (no
   `sleep 0.5`); `timeout` can only run binaries, not shell functions (the
   connect line repeats the `nsx` command inline instead of `timeout … nsx`).
-- **Limitation — one Barracuda instance at a time.** busybox has no
+- **Limitation: one Barracuda instance at a time.** busybox has no
   `unshare`, so slots only get network + per-call mount namespaces; the
   daemon's POSIX message queues are **not** separated per slot. Up to 4
   slots are configurable, but only one connected Barracuda VPN is
@@ -121,11 +128,58 @@ Connected to `vpn.example.com` (TCP 691). Pushed routes `10.99.10.0/24`,
 the Work group's dnsmasq; Work-group traffic to the pushed ranges goes
 through the namespace; everything else from the Work group goes via Proton.
 
+## NetExtender (SonicWall SSL VPN)
+
+- **Native, no emulation.** Since 10.3.0 SonicWall ships an ARM64 Linux build.
+  `NEService` (daemon, owns the tunnel) and `nxcli` are Go binaries
+  dynamically linked against glibc only (`libc`, `libresolv`, `libpthread`,
+  `libdl`). The router is musl, so Debian bookworm's arm64 glibc loader and
+  those libraries are installed into `/etc/fvpn/splitvpn/bin/nx/` and every
+  call goes through `ld-linux-aarch64.so.1 --library-path <dir> <binary>`
+  (binaries unmodified, so their hashes stay checkable). No
+  `/lib/ld-linux-aarch64.so.1` symlink is created.
+- **Installed by download.** Unlike Barracuda, all of it is public:
+  `NetExtender-linux-arm64-10.3.6-39.tar.gz` (software.sonicwall.com),
+  `libc6_2.36-9+deb12u14_arm64.deb` and `bsdutils_2.38.1-5+deb12u3_arm64.deb`
+  (deb.debian.org, falling back to snapshot.debian.org by SHA-1 when the point
+  release has left the pool). Each archive and each extracted file is
+  sha256-pinned in `consts.SPLITVPN_NETEXTENDER`; downloads are cached in
+  `runtime/`.
+- **IPC.** `nxcli` talks to `NEService` on TCP `:51330`, inside the namespace
+  (its own loopback, so one daemon per slot). NEService keeps its settings
+  in `/etc/SonicWall/NetExtender/` and its log in
+  `/var/log/SonicWall/NetExtender/neservice.log`. Both are global (no
+  `unshare`), so only one NetExtender slot is guaranteed to work.
+  It wants `/dev/shm` (svctl creates it).
+- **nxcli needs a TTY.** Every command, even `--help`, fails with "Failed to
+  set terminal to raw mode" without one. util-linux `script -qefc` (from the
+  bsdutils deb, same glibc) supplies a pty. For connect, `script` reads from
+  a FIFO that svctl holds open; when `Input the passcode:` shows up in
+  `connect.log`, svctl writes the TOTP code into it. The code is then
+  replaced by `******` in the log in case the pty echoed it.
+- **Secrets** reach svctl on stdin from a 0600 tmpfs file (as for Barracuda),
+  then the pty shell's environment (`NXPW`, `NXLOGIN`), never the
+  `script -c` command string. The inner shell expands them onto nxcli's argv,
+  which only root on the router can see, while the CLI runs.
+- **Certificate pinning.** nxcli can only prompt or `--always-trust`. svctl
+  first fetches the gateway certificate with the router's `openssl s_client`
+  from inside the namespace, prints `CERT: <sha256>` and refuses to connect
+  (`ERR: server certificate changed`) if it differs from `NX_PIN`. With no pin
+  yet, the service stores the one it saw (trust on first use, `cert_sha256`).
+  Only then does it run nxcli with `--always-trust`. Clearing the pin re-learns
+  it. This matters: gateways run with expired certs (seen live), which
+  `--always-trust` alone would accept from anyone.
+- **Login domain** (`login_domain`) is the SonicWall authentication domain
+  (nxcli `-d`, e.g. an AD domain), not one of the DNS split domains.
+- **Status**: `nxcli status` ("NetExtender is connected/disconnected.") and
+  `nxcli status -f` (JSON), parsed loosely by `parse_nx_status`.
+
 ## Data
 
 - `config.json` → `split_vpns.vpns[]`: `id, type, slot, name, server, port,
   tunnel_mode, username, group_ids, domains, cidrs, use_pushed_routes,
-  enabled, pushed_routes, pushed_dns, last_connected_at`.
+  enabled, pushed_routes, pushed_dns, last_connected_at`, and for NetExtender
+  `login_domain, cert_sha256`. Default port per type: 691 / 4433.
 - **Or SOPS**: with `secret_ref` set, `split_vpns.<ref>.{username,password,totp_secret}`
   is decrypted from `secrets/flint.enc.yaml` on demand (see `docs/sops-secrets.md`);
   nothing is copied into `secrets.enc`.

@@ -67,3 +67,10 @@ string or a log (svctl itself passes them to the CLI as args, root-visible on
 the router only while it runs). OTPs come from `backend/vpn/totp.py`. Only one
 connected Barracuda instance is guaranteed (no `unshare`, so the daemon's
 message queues aren't per-slot).
+
+**NetExtender** slots (`nx.conf` in the slot dir) run SonicWall's native ARM64
+`NEService`/`nxcli` through the bundled glibc loader in `bin/nx/`
+(`ld-linux-aarch64.so.1 --library-path`, the router is musl). nxcli needs
+a pty: it runs under util-linux `script` reading a FIFO, and svctl types the
+OTP when "Input the passcode:" appears. svctl pins the gateway cert itself
+(`openssl s_client`) before running nxcli with `--always-trust`.
