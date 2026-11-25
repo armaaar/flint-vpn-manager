@@ -65,9 +65,9 @@ def test_create_sends_full_body(setup):
         domains=["corp.example.com"],
     )
     api.post.assert_called_once_with("/api/split-vpns", json={
+        "type": "barracuda",
         "name": "Work",
         "server": "vpn.example.com",
-        "port": 691,
         "tunnel_mode": "TCP",
         "username": "alice",
         "password": "pw",
@@ -83,6 +83,41 @@ def test_create_sends_full_body(setup):
         "presence_grace_min": 5,
         "yield_to_device_tunnel": True,
     })
+
+
+def test_create_netextender_sends_type_domain_and_pin(setup):
+    mcp, api = setup
+    pin = "ab" * 32
+    _call(
+        mcp, "flint_create_split_vpn",
+        name="Work", server="vpn.example.com", group_ids=["p1"], secret_ref="work",
+        type="netextender", login_domain="ad.example.com", cert_sha256=pin, port=8443,
+    )
+    body = api.post.call_args.kwargs["json"]
+    assert body["type"] == "netextender"
+    assert body["login_domain"] == "ad.example.com"
+    assert body["cert_sha256"] == pin
+    assert body["port"] == 8443
+    assert body["secret_ref"] == "work"
+
+
+def test_create_omits_port_and_empty_nx_fields_by_default(setup):
+    mcp, api = setup
+    _call(mcp, "flint_create_split_vpn", name="W", server="vpn.example.com",
+          group_ids=[], type="netextender")
+    body = api.post.call_args.kwargs["json"]
+    assert body["type"] == "netextender"
+    assert "port" not in body
+    assert "login_domain" not in body
+    assert "cert_sha256" not in body
+
+
+def test_update_clears_cert_pin_with_empty_string(setup):
+    mcp, api = setup
+    _call(mcp, "flint_update_split_vpn", vpn_id="sv_1", cert_sha256="", login_domain="ad.example.com")
+    api.put.assert_called_once_with(
+        "/api/split-vpns/sv_1", json={"cert_sha256": "", "login_domain": "ad.example.com"}
+    )
 
 
 def test_update_sends_only_given_fields(setup):
@@ -155,7 +190,14 @@ def test_install_runtime_uses_long_timeout(setup):
     _call(mcp, "flint_install_split_vpn_runtime")
     args, kwargs = api.post.call_args
     assert args == ("/api/split-vpns/runtime/install",)
+    assert kwargs["json"] == {"type": "barracuda"}
     assert kwargs["timeout"] >= 600
+
+
+def test_install_runtime_netextender(setup):
+    mcp, api = setup
+    _call(mcp, "flint_install_split_vpn_runtime", type="netextender")
+    assert api.post.call_args.kwargs["json"] == {"type": "netextender"}
 
 
 # ── FlintAPI timeout override ────────────────────────────────────────────

@@ -24,7 +24,7 @@ src/
 │   │   └── app.ts                       # Global stores: profiles, devices, SSE, toast, reloadData()
 │   │
 │   ├── utils/
-│   │   ├── splitVpn.ts                  # Split VPN form state + payload builder (omits unchanged secrets)
+│   │   ├── splitVpn.ts                  # Split VPN form state + payload builder (omits unchanged secrets), per-type defaults
 │   │   ├── format.ts                    # timeAgo, formatBytes, formatSpeed, loadBarColor
 │   │   ├── device.ts                    # isOnline, isStale, deviceIcon, DEVICE_TYPES
 │   │   ├── country.ts                   # countryFlag, countryFlagUrl, countryName
@@ -65,8 +65,8 @@ src/
 │       │   └── BypassExceptionModal.svelte # Create/edit bypass exception (preset picker, scope, rules)
 │       │
 │       ├── splitvpn/
-│       │   ├── SplitVpnPage.svelte      # Split VPNs (third-party VPN for selected groups/destinations): list, runtime banner
-│       │   ├── SplitVpnModal.svelte     # Create/edit: server, credentials + TOTP secret (master pw), groups, domains/CIDRs
+│       │   ├── SplitVpnPage.svelte      # Split VPNs (third-party VPN for selected groups/destinations): list, per-type runtime banners
+│       │   ├── SplitVpnModal.svelte     # Create/edit: type (create only), server, credentials + TOTP secret (master pw), groups, domains/CIDRs
 │       │   ├── SplitVpnConnectModal.svelte # Connect progress (auto TOTP or manual code), error + client log tail
 │       │   └── SplitVpnLogModal.svelte  # Client connect log viewer
 │       │
@@ -150,3 +150,4 @@ Hash-based routing in `Dashboard.svelte`:
 - **`reloadData()`**: Centralized profiles+devices fetch. Replaces duplicated `Promise.all([getProfiles, getDevices])` blocks.
 
 - `lib/utils/splitVpn.ts` also holds `splitVpnAutoStatus(vpn, devices, now)` — the pure helper that renders the presence-mode status line ("Connected — Work laptop at home", "Releasing in N min", …) on the Split VPN card.
+- **Split VPN client types**: a split VPN is `barracuda` (Barracuda CloudGen) or `netextender` (SonicWall NetExtender), picked on create in `SplitVpnModal` and shown read-only (the `.type-note` badge) on edit; `buildSplitVpnPayload(form, create)` only sends `type` on create. Per-type differences live in `splitVpn.ts`: `SPLIT_VPN_DEFAULT_PORTS` (691 / 4433; `portForTypeChange` moves the port with the type unless the user customised it), tunnel mode is Barracuda-only (NetExtender always sends `"TCP"`), and NetExtender adds `login_domain` (the SonicWall login domain, not the DNS split domains) and `cert_sha256` (pinned gateway certificate in Advanced; empty = trust on first use, clear to re-learn; `normalizeCertSha256` accepts colons / upper case and gates Save). The overview's `runtime` is keyed by type; `SplitVpnPage` shows one install banner per type from `splitVpnRuntimeTypesToShow(vpns, runtime)` (uninstalled types in use, or every uninstalled type while there are no VPNs), calls `api.installSplitVpnRuntime(type)`, and gates Connect on the runtime of that VPN's type. Barracuda's install needs local files in `runtime/` (button disabled while missing); NetExtender's downloads what is missing, so its button never waits on `local_files`.

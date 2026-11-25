@@ -1,20 +1,43 @@
 /** Split VPN form helpers (pure — unit-tested in __tests__/splitVpn.test.js). */
 
-import type { Device, Profile, SplitVpn, SplitVpnConnectMode, SplitVpnTunnelMode } from '../types';
+import type {
+  Device, Profile, SplitVpn, SplitVpnConnectMode, SplitVpnRuntimes, SplitVpnTunnelMode, SplitVpnType,
+} from '../types';
 import { timeAgo } from './format';
 
-export const SPLIT_VPN_DEFAULT_PORT = 691;
+export const SPLIT_VPN_TYPES: SplitVpnType[] = ['barracuda', 'netextender'];
+export const SPLIT_VPN_DEFAULT_TYPE: SplitVpnType = 'barracuda';
+export const SPLIT_VPN_DEFAULT_PORTS: Record<SplitVpnType, number> = { barracuda: 691, netextender: 4433 };
+/** Barracuda's default port (kept for callers that predate NetExtender). */
+export const SPLIT_VPN_DEFAULT_PORT = SPLIT_VPN_DEFAULT_PORTS.barracuda;
+export const SPLIT_VPN_TYPE_LABELS: Record<SplitVpnType, string> = {
+  barracuda: 'Barracuda CloudGen',
+  netextender: 'SonicWall NetExtender',
+};
+export const SPLIT_VPN_TYPE_SHORT_LABELS: Record<SplitVpnType, string> = {
+  barracuda: 'Barracuda',
+  netextender: 'NetExtender',
+};
 export const SPLIT_VPN_TUNNEL_MODES: SplitVpnTunnelMode[] = ['TCP', 'UDP', 'HYBRID'];
 export const SPLIT_VPN_DEFAULT_GRACE_MIN = 5;
 export const SPLIT_VPN_MIN_GRACE_MIN = 1;
 export const SPLIT_VPN_MAX_GRACE_MIN = 120;
 
 export interface SplitVpnForm {
+  /** Client type — chosen on create, read-only on edit (never sent on update). */
+  type: SplitVpnType;
   name: string;
   server: string;
   port: number | string;
   tunnel_mode: SplitVpnTunnelMode;
   username: string;
+  /** NetExtender: SonicWall login domain. */
+  login_domain: string;
+  /** NetExtender: pinned gateway certificate SHA-256 ('' = learn on next connect). */
+  cert_sha256: string;
+  /** The pin as loaded; only a changed pin is sent, so a pin learned on a
+   *  connect while the dialog was open isn't overwritten on save. */
+  cert_sha256_loaded: string;
   /** Where credentials come from: encrypted in this app, or the SOPS secrets file. */
   cred_source: 'app' | 'sops';
   secret_ref: string;
@@ -44,14 +67,49 @@ export function parseList(text: string): string[] {
   return out;
 }
 
+/** A known client type, falling back to Barracuda (the only type before NetExtender). */
+export function splitVpnType(value: string | null | undefined): SplitVpnType {
+  return SPLIT_VPN_TYPES.includes(value as SplitVpnType) ? (value as SplitVpnType) : SPLIT_VPN_DEFAULT_TYPE;
+}
+
+/** Default server port for a client type. */
+export function splitVpnDefaultPort(type: string | null | undefined): number {
+  return SPLIT_VPN_DEFAULT_PORTS[splitVpnType(type)];
+}
+
+/**
+ * Port to use after switching the type on create: follows the new type's
+ * default unless the user typed a custom port.
+ */
+export function portForTypeChange(port: number | string, fromType: SplitVpnType, toType: SplitVpnType): number | string {
+  const n = Number(port);
+  if (!String(port ?? '').trim() || !n || n === splitVpnDefaultPort(fromType)) return splitVpnDefaultPort(toType);
+  return port;
+}
+
+/**
+ * Normalise a pasted SHA-256 fingerprint (colons/whitespace, any case) to 64
+ * lowercase hex digits. '' stays '' (learn on next connect); null = invalid.
+ */
+export function normalizeCertSha256(value: string | null | undefined): string | null {
+  const v = String(value || '').replace(/[\s:]/g, '').toLowerCase();
+  if (!v) return '';
+  return /^[0-9a-f]{64}$/.test(v) ? v : null;
+}
+
 /** Initial form state — blank for create, pre-filled (minus secrets) for edit. */
-export function initialSplitVpnForm(vpn: SplitVpn | null): SplitVpnForm {
+export function initialSplitVpnForm(vpn: SplitVpn | null, type?: SplitVpnType): SplitVpnForm {
+  const vpnType = splitVpnType(vpn?.type || type);
   return {
+    type: vpnType,
     name: vpn?.name || '',
     server: vpn?.server || '',
-    port: vpn?.port || SPLIT_VPN_DEFAULT_PORT,
+    port: vpn?.port || splitVpnDefaultPort(vpnType),
     tunnel_mode: vpn?.tunnel_mode || 'TCP',
     username: vpn?.username || '',
+    login_domain: vpn?.login_domain || '',
+    cert_sha256: vpn?.cert_sha256 || '',
+    cert_sha256_loaded: vpn?.cert_sha256 || '',
     cred_source: vpn?.secret_ref ? 'sops' : 'app',
     secret_ref: vpn?.secret_ref || '',
     password: '',
@@ -86,14 +144,19 @@ export function settingSecret(form: SplitVpnForm): boolean {
 /**
  * Build the POST/PUT body. The password / TOTP secret are only sent when typed
  * (on edit, an empty field means "unchanged"); the master password is only sent
- * alongside one of them.
+ * alongside one of them. `type` is only sent on create (it is fixed afterwards);
+ * the NetExtender-only fields are only sent for NetExtender, and tunnel_mode is
+ * always "TCP" for it.
  */
-export function buildSplitVpnPayload(form: SplitVpnForm): Record<string, unknown> {
+export function buildSplitVpnPayload(form: SplitVpnForm, create = false): Record<string, unknown> {
+  const type = splitVpnType(form.type);
+  const nx = type === 'netextender';
   const data: Record<string, unknown> = {
+    ...(create ? { type } : {}),
     name: form.name.trim(),
     server: form.server.trim(),
-    port: Number(form.port) || SPLIT_VPN_DEFAULT_PORT,
-    tunnel_mode: form.tunnel_mode || 'TCP',
+    port: Number(form.port) || splitVpnDefaultPort(type),
+    tunnel_mode: nx ? 'TCP' : (form.tunnel_mode || 'TCP'),
     username: form.username.trim(),
     group_ids: [...form.group_ids],
     domains: parseList(form.domainsText),
@@ -103,6 +166,12 @@ export function buildSplitVpnPayload(form: SplitVpnForm): Record<string, unknown
     enabled: !!form.enabled,
     connect_mode: form.connect_mode === 'presence' ? 'presence' : 'always',
   };
+  if (nx) {
+    data.login_domain = (form.login_domain || '').trim();
+    // An invalid pin is sent as typed so the backend's error explains it.
+    const pin = normalizeCertSha256(form.cert_sha256) ?? (form.cert_sha256 || '').trim();
+    if (create || pin !== (form.cert_sha256_loaded || '')) data.cert_sha256 = pin;
+  }
   if (data.connect_mode === 'presence') {
     data.presence_macs = [...new Set(form.presence_macs.map(m => m.toLowerCase()))];
     data.presence_grace_min = parseGraceMinutes(form.presence_grace_min) ?? SPLIT_VPN_DEFAULT_GRACE_MIN;
@@ -117,6 +186,18 @@ export function buildSplitVpnPayload(form: SplitVpnForm): Record<string, unknown
   if (form.totp_secret.trim()) data.totp_secret = form.totp_secret.trim();
   if (settingSecret(form)) data.master_password = form.master_password;
   return data;
+}
+
+// ── Runtime (client binaries on the router) ──────────────────────────────
+
+/**
+ * Client types whose runtime banner to show: not installed on the router and
+ * either used by a VPN, or — with no VPNs yet — every type, so it can be
+ * installed up front.
+ */
+export function splitVpnRuntimeTypesToShow(vpns: SplitVpn[], runtime: SplitVpnRuntimes | null | undefined): SplitVpnType[] {
+  const used = new Set(vpns.map(v => splitVpnType(v.type)));
+  return SPLIT_VPN_TYPES.filter(t => (used.size === 0 || used.has(t)) && !runtime?.[t]?.installed);
 }
 
 /** Groups that may carry a split VPN — only ones with internet access. */

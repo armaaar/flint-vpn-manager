@@ -149,3 +149,78 @@ describe('SplitVpnModal presence settings', () => {
     });
   });
 });
+
+describe('SplitVpnModal client type', () => {
+  const PIN = 'cd'.repeat(32);
+  const NX = {
+    ...VPN, id: 'sv_2', type: 'netextender', port: 4433, server: 'vpn.example.com',
+    login_domain: 'ad.example.com', cert_sha256: PIN,
+  };
+
+  it('on create, choosing NetExtender switches the port, hides tunnel mode and sends the type', async () => {
+    api.createSplitVpn.mockResolvedValue(NX);
+    render(SplitVpnModal, { props: { vpn: null, profiles: PROFILES } });
+    await fireEvent.click(screen.getByText(/Advanced/));
+    expect(screen.getByLabelText('Port').value).toBe('691');
+    expect(screen.getByLabelText('Tunnel mode')).toBeTruthy();
+    expect(screen.queryByLabelText('Login domain')).toBeNull();
+
+    await fireEvent.click(screen.getByLabelText('SonicWall NetExtender'));
+    expect(screen.getByLabelText('Port').value).toBe('4433');
+    expect(screen.queryByLabelText('Tunnel mode')).toBeNull();
+    expect(screen.getByLabelText('Server certificate (SHA-256)')).toBeTruthy();
+    expect(document.querySelector('.type-badge').textContent).toBe('SonicWall NetExtender');
+
+    await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'Work' } });
+    await fireEvent.input(screen.getByLabelText('Server'), { target: { value: 'vpn.example.com' } });
+    await fireEvent.input(screen.getByLabelText('Login domain'), { target: { value: 'ad.example.com' } });
+    await fireEvent.input(screen.getByLabelText('Username'), { target: { value: 'alice' } });
+    await fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'pw' } });
+    await fireEvent.input(screen.getByLabelText('TOTP secret'), { target: { value: 'JBSWY3DPEHPK3PXP' } });
+    await fireEvent.input(screen.getByLabelText('Master password'), { target: { value: 'mp' } });
+    await fireEvent.click(screen.getByText('Create Split VPN'));
+    await waitFor(() => expect(api.createSplitVpn).toHaveBeenCalled());
+    expect(api.createSplitVpn.mock.calls[0][0]).toMatchObject({
+      type: 'netextender', port: 4433, tunnel_mode: 'TCP', login_domain: 'ad.example.com', cert_sha256: '',
+    });
+  });
+
+  it('keeps a custom port when switching type', async () => {
+    render(SplitVpnModal, { props: { vpn: null, profiles: PROFILES } });
+    await fireEvent.click(screen.getByText(/Advanced/));
+    await fireEvent.input(screen.getByLabelText('Port'), { target: { value: '8443' } });
+    await fireEvent.click(screen.getByLabelText('SonicWall NetExtender'));
+    expect(screen.getByLabelText('Port').value).toBe('8443');
+  });
+
+  it('on edit, shows the type read-only and never sends it', async () => {
+    api.updateSplitVpn.mockResolvedValue(NX);
+    render(SplitVpnModal, { props: { vpn: NX, profiles: PROFILES } });
+    expect(screen.queryByLabelText('SonicWall NetExtender')).toBeNull();
+    expect(document.querySelector('.type-badge').textContent).toBe('SonicWall NetExtender');
+    expect(screen.getByLabelText('Login domain').value).toBe('ad.example.com');
+    await fireEvent.click(screen.getByText('Save Changes'));
+    await waitFor(() => expect(api.updateSplitVpn).toHaveBeenCalled());
+    const body = api.updateSplitVpn.mock.calls[0][1];
+    expect(body).not.toHaveProperty('type');
+    expect(body).toMatchObject({ login_domain: 'ad.example.com' });
+    // an unchanged pin isn't sent (a pin learned meanwhile must not be overwritten)
+    expect(body).not.toHaveProperty('cert_sha256');
+  });
+
+  it('clearing the pinned certificate sends an empty pin; an invalid one blocks saving', async () => {
+    api.updateSplitVpn.mockResolvedValue(NX);
+    render(SplitVpnModal, { props: { vpn: NX, profiles: PROFILES } });
+    await fireEvent.click(screen.getByText(/Advanced/));
+    const cert = screen.getByLabelText('Server certificate (SHA-256)');
+    expect(cert.value).toBe(PIN);
+    await fireEvent.input(cert, { target: { value: 'not-a-hash' } });
+    expect(screen.getByText('Save Changes').disabled).toBe(true);
+    await fireEvent.input(cert, { target: { value: 'x' } });
+    await fireEvent.click(screen.getByText('Clear to re-learn'));
+    expect(cert.value).toBe('');
+    await fireEvent.click(screen.getByText('Save Changes'));
+    await waitFor(() => expect(api.updateSplitVpn).toHaveBeenCalled());
+    expect(api.updateSplitVpn.mock.calls[0][1].cert_sha256).toBe('');
+  });
+});

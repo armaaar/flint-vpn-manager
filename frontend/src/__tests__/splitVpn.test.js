@@ -3,6 +3,7 @@ import { api } from '../lib/api';
 import {
   parseList, initialSplitVpnForm, buildSplitVpnPayload, settingSecret,
   splitVpnEligibleGroups, unixToIso, splitVpnAutoStatus, deviceName, parseGraceMinutes,
+  splitVpnType, splitVpnDefaultPort, portForTypeChange, normalizeCertSha256, splitVpnRuntimeTypesToShow,
 } from '../lib/utils/splitVpn';
 
 const mockFetch = vi.fn();
@@ -86,13 +87,20 @@ describe('split VPN API client', () => {
   });
 
   it('runtime status and install hit the runtime endpoints', async () => {
-    mockResponse({ installed: false });
-    await api.getSplitVpnRuntime();
+    mockResponse({ barracuda: { installed: false }, netextender: { installed: true } });
+    const rt = await api.getSplitVpnRuntime();
+    expect(rt.netextender.installed).toBe(true);
     expect(lastCall()).toMatchObject({ url: '/api/split-vpns/runtime', method: 'GET' });
     mockResponse({ installed: true });
     const res = await api.installSplitVpnRuntime();
     expect(res.installed).toBe(true);
-    expect(lastCall()).toMatchObject({ url: '/api/split-vpns/runtime/install', method: 'POST' });
+    expect(lastCall()).toEqual({ url: '/api/split-vpns/runtime/install', method: 'POST', body: { type: 'barracuda' } });
+  });
+
+  it('installSplitVpnRuntime sends the client type', async () => {
+    mockResponse({ installed: true });
+    await api.installSplitVpnRuntime('netextender');
+    expect(lastCall()).toEqual({ url: '/api/split-vpns/runtime/install', method: 'POST', body: { type: 'netextender' } });
   });
 
   it('surfaces backend error messages', async () => {
@@ -109,6 +117,9 @@ describe('split VPN form helpers', () => {
 
   it('initial form for create has defaults', () => {
     const f = initialSplitVpnForm(null);
+    expect(f.type).toBe('barracuda');
+    expect(f.login_domain).toBe('');
+    expect(f.cert_sha256).toBe('');
     expect(f.port).toBe(691);
     expect(f.tunnel_mode).toBe('TCP');
     expect(f.use_pushed_routes).toBe(true);
@@ -128,6 +139,19 @@ describe('split VPN form helpers', () => {
       group_ids: ['g1'], domains: ['corp.com'], cidrs: ['10.0.0.0/8'],
       use_pushed_routes: true, auto_connect: true, enabled: true,
     });
+  });
+
+  it('edit payload never sends the type; create payload does', () => {
+    const f = initialSplitVpnForm(VPN);
+    expect(buildSplitVpnPayload(f)).not.toHaveProperty('type');
+    expect(buildSplitVpnPayload(f, true).type).toBe('barracuda');
+  });
+
+  it('Barracuda payload omits the NetExtender-only fields', () => {
+    const f = { ...initialSplitVpnForm(VPN), login_domain: 'ad.example.com', cert_sha256: 'x' };
+    const data = buildSplitVpnPayload(f, true);
+    expect(data).not.toHaveProperty('login_domain');
+    expect(data).not.toHaveProperty('cert_sha256');
   });
 
   it('payload includes the master password with a new password', () => {
@@ -300,5 +324,91 @@ describe('split VPN auto-state status line', () => {
     expect(text(vpnWith(st('off', 'disabled')))).toBe('Auto-connect off');
     expect(text(vpnWith(st('connected', 'always', { devices: [] }), { connect_mode: 'always' })))
       .toBe('Always connected (auto-reconnect)');
+  });
+});
+
+describe('split VPN client types', () => {
+  const PIN = 'ab'.repeat(32);
+  const NX = {
+    ...VPN, id: 'sv_2', type: 'netextender', port: 4433, server: 'vpn.example.com',
+    login_domain: 'ad.example.com', cert_sha256: PIN,
+  };
+
+  it('splitVpnType falls back to barracuda for unknown or missing types', () => {
+    expect(splitVpnType('netextender')).toBe('netextender');
+    expect(splitVpnType('barracuda')).toBe('barracuda');
+    expect(splitVpnType(undefined)).toBe('barracuda');
+    expect(splitVpnType('other')).toBe('barracuda');
+  });
+
+  it('default ports per type', () => {
+    expect(splitVpnDefaultPort('barracuda')).toBe(691);
+    expect(splitVpnDefaultPort('netextender')).toBe(4433);
+    expect(splitVpnDefaultPort(undefined)).toBe(691);
+  });
+
+  it('initial create form for NetExtender uses port 4433', () => {
+    const f = initialSplitVpnForm(null, 'netextender');
+    expect(f.type).toBe('netextender');
+    expect(f.port).toBe(4433);
+  });
+
+  it('pre-fills the type, login domain and pin on edit', () => {
+    const f = initialSplitVpnForm(NX);
+    expect(f).toMatchObject({ type: 'netextender', port: 4433, login_domain: 'ad.example.com', cert_sha256: PIN });
+  });
+
+  it('portForTypeChange follows the default unless customised', () => {
+    expect(portForTypeChange(691, 'barracuda', 'netextender')).toBe(4433);
+    expect(portForTypeChange('691', 'barracuda', 'netextender')).toBe(4433);
+    expect(portForTypeChange(4433, 'netextender', 'barracuda')).toBe(691);
+    expect(portForTypeChange('', 'barracuda', 'netextender')).toBe(4433);
+    expect(portForTypeChange(8443, 'barracuda', 'netextender')).toBe(8443);
+    expect(portForTypeChange('8443', 'netextender', 'barracuda')).toBe('8443');
+  });
+
+  it('normalizeCertSha256 accepts colon-separated and upper case, rejects garbage', () => {
+    const colon = PIN.toUpperCase().match(/../g).join(':');
+    expect(normalizeCertSha256(colon)).toBe(PIN);
+    expect(normalizeCertSha256(`  ${PIN} `)).toBe(PIN);
+    expect(normalizeCertSha256('')).toBe('');
+    expect(normalizeCertSha256(undefined)).toBe('');
+    expect(normalizeCertSha256('abc')).toBeNull();
+    expect(normalizeCertSha256('zz'.repeat(32))).toBeNull();
+  });
+
+  it('NetExtender payload sends login_domain + normalised pin and forces TCP', () => {
+    const f = { ...initialSplitVpnForm(NX), tunnel_mode: 'UDP', login_domain: ' ad.example.com ',
+      cert_sha256: PIN.toUpperCase().match(/../g).join(':') };
+    const data = buildSplitVpnPayload(f, true);
+    expect(data).toMatchObject({
+      type: 'netextender', port: 4433, tunnel_mode: 'TCP', login_domain: 'ad.example.com', cert_sha256: PIN,
+    });
+  });
+
+  it('NetExtender payload sends an empty pin to re-learn the certificate', () => {
+    const f = { ...initialSplitVpnForm(NX), cert_sha256: '' };
+    expect(buildSplitVpnPayload(f).cert_sha256).toBe('');
+  });
+
+  it('NetExtender empty port falls back to 4433', () => {
+    const f = { ...initialSplitVpnForm(NX), port: '' };
+    expect(buildSplitVpnPayload(f).port).toBe(4433);
+  });
+
+  it('runtime banners: types in use that are not installed', () => {
+    const rt = { barracuda: { installed: false }, netextender: { installed: false } };
+    expect(splitVpnRuntimeTypesToShow([NX], rt)).toEqual(['netextender']);
+    expect(splitVpnRuntimeTypesToShow([VPN], rt)).toEqual(['barracuda']);
+    expect(splitVpnRuntimeTypesToShow([VPN, NX], { ...rt, barracuda: { installed: true } })).toEqual(['netextender']);
+    expect(splitVpnRuntimeTypesToShow([{ ...VPN, type: undefined }], rt)).toEqual(['barracuda']);
+  });
+
+  it('runtime banners: every uninstalled type when there are no VPNs yet', () => {
+    expect(splitVpnRuntimeTypesToShow([], { barracuda: { installed: false }, netextender: { installed: false } }))
+      .toEqual(['barracuda', 'netextender']);
+    expect(splitVpnRuntimeTypesToShow([], { barracuda: { installed: true }, netextender: { installed: false } }))
+      .toEqual(['netextender']);
+    expect(splitVpnRuntimeTypesToShow([], {})).toEqual(['barracuda', 'netextender']);
   });
 });

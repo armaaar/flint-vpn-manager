@@ -1,11 +1,11 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { api } from '../../api';
-  import type { Device, Profile, SplitVpn } from '../../types';
+  import type { Device, Profile, SplitVpn, SplitVpnType } from '../../types';
   import {
-    SPLIT_VPN_DEFAULT_PORT, SPLIT_VPN_TUNNEL_MODES, SPLIT_VPN_MIN_GRACE_MIN, SPLIT_VPN_MAX_GRACE_MIN,
+    SPLIT_VPN_TYPES, SPLIT_VPN_TYPE_LABELS, SPLIT_VPN_TUNNEL_MODES, SPLIT_VPN_MIN_GRACE_MIN, SPLIT_VPN_MAX_GRACE_MIN,
     initialSplitVpnForm, buildSplitVpnPayload, splitVpnEligibleGroups, settingSecret,
-    parseGraceMinutes, deviceName,
+    parseGraceMinutes, deviceName, splitVpnDefaultPort, portForTypeChange, normalizeCertSha256,
   } from '../../utils/splitVpn';
 
   export let vpn: SplitVpn | null = null;
@@ -15,9 +15,23 @@
   const dispatch = createEventDispatcher<{ saved: SplitVpn; close: void }>();
 
   let form = initialSplitVpnForm(vpn);
-  let showAdvanced = !!vpn && (vpn.port !== SPLIT_VPN_DEFAULT_PORT || vpn.tunnel_mode !== 'TCP');
+  let showAdvanced = !!vpn && (
+    vpn.port !== splitVpnDefaultPort(vpn.type) ||
+    (vpn.type !== 'netextender' && vpn.tunnel_mode !== 'TCP')
+  );
   let saving = false;
   let error = '';
+
+  // Switching the type on create moves the port to the new type's default,
+  // unless the user typed a custom one.
+  let prevType: SplitVpnType = form.type;
+  $: if (form.type !== prevType) {
+    form.port = portForTypeChange(form.port, prevType, form.type);
+    prevType = form.type;
+  }
+
+  $: nx = form.type === 'netextender';
+  $: certOk = !nx || normalizeCertSha256(form.cert_sha256) !== null;
 
   $: groups = splitVpnEligibleGroups(profiles);
   $: needsMaster = settingSecret(form);
@@ -34,7 +48,7 @@
       .map(m => ({ mac: m, name: m })),
   ];
   $: canSave =
-    !!form.name.trim() && !!form.server.trim() && presenceOk &&
+    !!form.name.trim() && !!form.server.trim() && presenceOk && certOk &&
     (useSops
       ? !!form.secret_ref.trim()
       : !!form.username.trim() &&
@@ -63,7 +77,7 @@
     saving = true;
     error = '';
     try {
-      const data = buildSplitVpnPayload(form);
+      const data = buildSplitVpnPayload(form, !vpn);
       const result = vpn ? await api.updateSplitVpn(vpn.id, data) : await api.createSplitVpn(data);
       dispatch('saved', result);
     } catch (err: any) {
@@ -88,9 +102,23 @@
     <form on:submit|preventDefault={save}>
       <div class="modal-body">
         <div class="type-note">
-          <span class="type-badge">Barracuda CloudGen</span>
+          <span class="type-badge" title={vpn ? 'The VPN type is fixed once created' : ''}>{SPLIT_VPN_TYPE_LABELS[form.type]}</span>
           <span>Runs on the router and carries only the destinations below for the selected groups. Everything else keeps using the group's normal route.</span>
         </div>
+
+        {#if !vpn}
+          <div class="form-group">
+            <span class="field-label">VPN type</span>
+            <div class="source-choice" role="radiogroup" aria-label="VPN type">
+              {#each SPLIT_VPN_TYPES as t}
+                <label class="source-option">
+                  <input type="radio" name="sv-type" value={t} bind:group={form.type} />
+                  <span>{SPLIT_VPN_TYPE_LABELS[t]}</span>
+                </label>
+              {/each}
+            </div>
+          </div>
+        {/if}
 
         <div class="form-group">
           <label for="sv-name" class="required">Name</label>
@@ -101,7 +129,9 @@
           <label for="sv-server" class="required">Server</label>
           <input id="sv-server" type="text" bind:value={form.server} placeholder="vpn.example.com" autocomplete="off" />
           <button type="button" class="link-btn" on:click={() => showAdvanced = !showAdvanced}>
-            {showAdvanced ? '▾' : '▸'} Advanced (port {form.port || SPLIT_VPN_DEFAULT_PORT}, {form.tunnel_mode})
+            {showAdvanced ? '▾' : '▸'} Advanced (port {form.port || splitVpnDefaultPort(form.type)}, {nx
+              ? (form.cert_sha256.trim() ? 'certificate pinned' : 'certificate learned on connect')
+              : form.tunnel_mode})
           </button>
         </div>
 
@@ -111,14 +141,43 @@
               <label for="sv-port">Port</label>
               <input id="sv-port" type="number" min="1" max="65535" bind:value={form.port} />
             </div>
+            {#if !nx}
+              <div class="form-group">
+                <label for="sv-mode">Tunnel mode</label>
+                <select id="sv-mode" bind:value={form.tunnel_mode}>
+                  {#each SPLIT_VPN_TUNNEL_MODES as m}
+                    <option value={m}>{m}</option>
+                  {/each}
+                </select>
+              </div>
+            {/if}
+          </div>
+          {#if nx}
             <div class="form-group">
-              <label for="sv-mode">Tunnel mode</label>
-              <select id="sv-mode" bind:value={form.tunnel_mode}>
-                {#each SPLIT_VPN_TUNNEL_MODES as m}
-                  <option value={m}>{m}</option>
-                {/each}
-              </select>
+              <label for="sv-cert">Server certificate (SHA-256)</label>
+              <input id="sv-cert" class="mono-input" type="text" bind:value={form.cert_sha256} autocomplete="off"
+                spellcheck="false" placeholder="Empty: learned on the next connect" aria-invalid={!certOk} />
+              {#if !certOk}
+                <span class="field-error" role="alert">Enter a SHA-256 fingerprint (64 hex digits, colons allowed) or leave it empty.</span>
+              {/if}
+              <span class="hint">
+                The gateway's certificate is pinned on the first connect (trust on first use) and checked on every connect
+                after that; a different certificate stops the connection. If the gateway's certificate was legitimately
+                replaced, clear this field to learn the new one, or paste its fingerprint.
+              </span>
+              {#if form.cert_sha256.trim()}
+                <button type="button" class="link-btn" on:click={() => form.cert_sha256 = ''}>Clear to re-learn</button>
+              {/if}
             </div>
+          {/if}
+        {/if}
+
+        {#if nx}
+          <div class="form-group">
+            <label for="sv-login-domain">Login domain</label>
+            <input id="sv-login-domain" type="text" bind:value={form.login_domain} placeholder="ad.example.com"
+              autocomplete="off" spellcheck="false" />
+            <span class="hint">The domain NetExtender asks for, e.g. your company's AD domain.</span>
           </div>
         {/if}
 
@@ -338,6 +397,8 @@
   .field-label { display: block; margin-bottom: 5px; font-size: .825rem; font-weight: 500; color: var(--fg2); }
   .hint-top { margin: -2px 0 8px; }
   .hint code { font-family: var(--font-mono); font-size: .75rem; color: var(--fg); }
+  .mono-input { font-family: var(--font-mono); font-size: .8rem; }
+  .field-error { display: block; margin-top: 4px; color: var(--red); font-size: .75rem; }
 
   .source-choice { display: flex; flex-wrap: wrap; gap: 8px; }
   .source-option {

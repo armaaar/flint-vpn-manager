@@ -3,7 +3,7 @@
 import type {
   Profile, Device, ServerInfo, AppSettings, AdblockSettings,
   LanNetwork, LanException, AccessRule, BypassOverview, BypassException,
-  SplitVpn, SplitVpnOverview, SplitVpnRuntime, SplitVpnConnectResult,
+  SplitVpn, SplitVpnOverview, SplitVpnRuntime, SplitVpnRuntimes, SplitVpnConnectResult, SplitVpnType,
 } from './types';
 
 const BASE = '';
@@ -116,8 +116,9 @@ export const api = {
   connectSplitVpn: (id: string, otp?: string) => request<SplitVpnConnectResult>(`/api/split-vpns/${id}/connect`, { method: 'POST', body: otp ? { otp } : {} }),
   disconnectSplitVpn: (id: string) => request<{ success: boolean }>(`/api/split-vpns/${id}/disconnect`, { method: 'POST' }),
   getSplitVpnLog: (id: string) => request<{ log: string }>(`/api/split-vpns/${id}/log`),
-  getSplitVpnRuntime: () => request<SplitVpnRuntime>('/api/split-vpns/runtime'),
-  installSplitVpnRuntime: () => request<SplitVpnRuntime>('/api/split-vpns/runtime/install', { method: 'POST' }),
+  getSplitVpnRuntime: () => request<SplitVpnRuntimes>('/api/split-vpns/runtime'),
+  installSplitVpnRuntime: (type: SplitVpnType = 'barracuda') =>
+    request<SplitVpnRuntime>('/api/split-vpns/runtime/install', { method: 'POST', body: { type } }),
 
   // Refresh
   refresh: () => request('/api/refresh', { method: 'POST' }),

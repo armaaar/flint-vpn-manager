@@ -2,9 +2,12 @@
   import { api } from '../../api';
   import { profiles, devices, showToast } from '../../stores/app';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import type { SplitVpn, SplitVpnOverview, SplitVpnConnectResult, Profile } from '../../types';
+  import type { SplitVpn, SplitVpnOverview, SplitVpnConnectResult, SplitVpnRuntime, SplitVpnType, Profile } from '../../types';
   import { timeAgo } from '../../utils/format';
-  import { unixToIso, splitVpnAutoStatus } from '../../utils/splitVpn';
+  import {
+    unixToIso, splitVpnAutoStatus, splitVpnType, splitVpnDefaultPort, splitVpnRuntimeTypesToShow,
+    SPLIT_VPN_TYPE_LABELS, SPLIT_VPN_TYPE_SHORT_LABELS,
+  } from '../../utils/splitVpn';
   import SplitVpnModal from './SplitVpnModal.svelte';
   import SplitVpnConnectModal from './SplitVpnConnectModal.svelte';
   import SplitVpnLogModal from './SplitVpnLogModal.svelte';
@@ -14,7 +17,7 @@
   let overview: SplitVpnOverview | null = null;
   let loading = true;
   let refreshing = false;
-  let installing = false;
+  let installing: SplitVpnType | null = null;
   let showForm = false;
   let editingVpn: SplitVpn | null = null;
   let connectingVpn: SplitVpn | null = null;
@@ -25,14 +28,18 @@
   $: vpns = overview?.vpns || [];
   $: max = overview?.max ?? 4;
   $: atLimit = vpns.length >= max;
-  $: runtimeInstalled = !!overview?.runtime?.installed;
-  $: localFiles = overview?.runtime?.local_files;
-  $: missingLocal = localFiles
-    ? [
-        ...(localFiles.barracuda_archive ? [] : ['VPNClient_5.3.10_Linux.tar.gz (Barracuda download portal)']),
-        ...(localFiles.qemu ? [] : ['qemu-x86_64-flint (build it with tools/qemu/build.sh)']),
-      ]
-    : [];
+  $: runtimes = overview?.runtime || {};
+  $: bannerTypes = overview ? splitVpnRuntimeTypesToShow(vpns, runtimes) : [];
+
+  /** Barracuda install sources that must be put in runtime/ by hand (NetExtender's are downloaded). */
+  function missingLocal(type: SplitVpnType, runtime: SplitVpnRuntime | undefined): string[] {
+    const lf = runtime?.local_files;
+    if (type !== 'barracuda' || !lf) return [];
+    return [
+      ...(lf.barracuda_archive ? [] : ['VPNClient_5.3.10_Linux.tar.gz (Barracuda download portal)']),
+      ...(lf.qemu ? [] : ['qemu-x86_64-flint (build it with tools/qemu/build.sh)']),
+    ];
+  }
 
   // Clock for the "Releasing in N min" countdown.
   let nowSec = Date.now() / 1000;
@@ -121,16 +128,17 @@
     busyId = null;
   }
 
-  async function installRuntime() {
-    installing = true;
+  async function installRuntime(type: SplitVpnType) {
+    installing = type;
+    const label = SPLIT_VPN_TYPE_SHORT_LABELS[type];
     try {
-      const runtime = await api.installSplitVpnRuntime();
-      if (overview) overview = { ...overview, runtime };
-      showToast(runtime.installed ? 'VPN client runtime installed' : 'Runtime install incomplete', !runtime.installed);
+      const runtime = await api.installSplitVpnRuntime(type);
+      if (overview) overview = { ...overview, runtime: { ...overview.runtime, [type]: runtime } };
+      showToast(runtime.installed ? `${label} client runtime installed` : `${label} runtime install incomplete`, !runtime.installed);
     } catch (err: any) {
-      showToast(err.message || 'Runtime install failed', true);
+      showToast(err.message || `${label} runtime install failed`, true);
     }
-    installing = false;
+    installing = null;
     await loadData();
   }
 
@@ -149,7 +157,7 @@
   }
 
   function connectBlockedReason(vpn: SplitVpn): string {
-    if (!runtimeInstalled) return 'Install the VPN client runtime first';
+    if (!runtimes[splitVpnType(vpn.type)]?.installed) return 'Install the VPN client runtime first';
     if (!vpn.has_password) return 'No password stored — edit this VPN and enter it';
     return '';
   }
@@ -166,27 +174,40 @@
     One-time codes are generated automatically from a stored TOTP secret.
   </p>
 
-  {#if overview && !runtimeInstalled}
+  {#each bannerTypes as type (type)}
+    {@const runtime = runtimes[type]}
+    {@const missing = missingLocal(type, runtime)}
     <div class="warning-banner">
       <span>
-        The router needs the <strong>VPN client runtime</strong>: the x86 Barracuda 5.3.10 client, run under a patched
-        qemu emulator. Nothing is downloaded: the files are uploaded from the app's local <code>runtime/</code> folder,
-        which needs the Barracuda 5.3.10 archive (from the vendor's download portal, account required) and the qemu
-        binary built by <code>tools/qemu/build.sh</code>.
-        {#if missingLocal.length}
-          <span class="banner-detail">Missing in runtime/: {missingLocal.join('; ')}</span>
+        <span class="banner-type">{SPLIT_VPN_TYPE_LABELS[type]}</span>
+        {#if type === 'netextender'}
+          The router needs the <strong>VPN client runtime</strong>: SonicWall's ARM64 NetExtender client runs natively on
+          the router with a bundled glibc. Install downloads it (and Debian's glibc) and verifies every file's checksum.
+        {:else}
+          The router needs the <strong>VPN client runtime</strong>: the x86 Barracuda 5.3.10 client, run under a patched
+          qemu emulator. Nothing is downloaded: the files are uploaded from the app's local <code>runtime/</code> folder,
+          which needs the Barracuda 5.3.10 archive (from the vendor's download portal, account required) and the qemu
+          binary built by <code>tools/qemu/build.sh</code>.
         {/if}
-        {#if overview.runtime.error}<span class="banner-detail">{overview.runtime.error}</span>{/if}
+        {#if missing.length}
+          <span class="banner-detail">Missing in runtime/: {missing.join('; ')}</span>
+        {/if}
+        {#if runtime?.error}<span class="banner-detail">{runtime.error}</span>{/if}
       </span>
-      <button class="btn-primary btn-sm" on:click={installRuntime} disabled={installing || missingLocal.length > 0}
-        title={missingLocal.length ? 'Put the missing files in runtime/ first' : ''}>
-        {#if installing}<span class="spinner-inline"></span> Installing…{:else}Install runtime{/if}
+      <button class="btn-primary btn-sm" on:click={() => installRuntime(type)} disabled={!!installing || missing.length > 0}
+        title={missing.length ? 'Put the missing files in runtime/ first' : ''}>
+        {#if installing === type}<span class="spinner-inline"></span> Installing…{:else}Install runtime{/if}
       </button>
     </div>
-    {#if installing}
-      <p class="install-note">Verifying the local files and uploading them to the router. This can take a few minutes, so keep this page open.</p>
+    {#if installing === type}
+      <p class="install-note">
+        {type === 'netextender'
+          ? 'Downloading and verifying the client files and uploading them to the router.'
+          : 'Verifying the local files and uploading them to the router.'}
+        This can take a few minutes, so keep this page open.
+      </p>
     {/if}
-  {/if}
+  {/each}
 
   {#if loading}
     <div class="loading"><span class="spinner-lg"></span><p>Loading…</p></div>
@@ -214,6 +235,7 @@
             <div class="vpn-main">
               <div class="vpn-title">
                 <span class="vpn-name">{vpn.name}</span>
+                <span class="tag tag-type" title={SPLIT_VPN_TYPE_LABELS[splitVpnType(vpn.type)]}>{SPLIT_VPN_TYPE_SHORT_LABELS[splitVpnType(vpn.type)]}</span>
                 {#if connected}
                   <span class="status-badge status-on">● Connected</span>
                   {#if vpn.status?.ip}<span class="mono">{vpn.status.ip}</span>{/if}
@@ -232,7 +254,7 @@
                 <div class="auto-line auto-{auto.tone}" title={vpn.auto_state?.since ? `Since ${new Date(vpn.auto_state.since * 1000).toLocaleString()}` : ''}>{auto.text}</div>
               {/if}
               <div class="vpn-meta">
-                <span class="mono">{vpn.server}{vpn.port && vpn.port !== 691 ? `:${vpn.port}` : ''}</span>
+                <span class="mono">{vpn.server}{vpn.port && vpn.port !== splitVpnDefaultPort(vpn.type) ? `:${vpn.port}` : ''}</span>
                 <span class="sep">·</span>
                 <span>{routeSummary(vpn)}</span>
                 <span class="sep">·</span>
@@ -310,6 +332,11 @@
   .warning-banner button { flex-shrink: 0; }
   .warning-banner code { font-family: var(--font-mono); font-size: .85em; background: var(--surface2); border-radius: var(--radius-xs); padding: 1px 4px; }
   .banner-detail { display: block; margin-top: 4px; color: var(--fg3); font-size: .8rem; font-family: var(--font-mono); }
+  .banner-type {
+    display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: var(--radius-xs);
+    background: var(--surface2); color: var(--fg2); font-size: .7rem; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.2px; vertical-align: 1px;
+  }
   .install-note { color: var(--fg2); font-size: .85rem; margin-bottom: 24px; }
 
   .loading { text-align: center; padding: 48px; color: var(--fg2); display: flex; flex-direction: column; align-items: center; gap: 12px; }
@@ -342,6 +369,7 @@
   .status-unknown { background: var(--amber-bg); color: var(--amber); }
   .tag { font-size: .7rem; color: var(--fg3); background: var(--bg3); padding: 1px 6px; border-radius: var(--radius-xs); text-transform: uppercase; letter-spacing: 0.2px; }
   .tag-warn { color: var(--amber); background: var(--amber-bg); }
+  .tag-type { color: var(--accent); background: var(--accent-bg); }
 
   .auto-line { align-self: flex-start; max-width: 100%; font-size: .78rem; padding: 1px 8px; border-radius: var(--radius-xs); background: var(--bg3); color: var(--fg2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .auto-on { background: var(--green-bg); color: var(--green); }

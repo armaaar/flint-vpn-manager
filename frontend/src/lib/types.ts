@@ -240,6 +240,9 @@ export interface BypassOverview {
 
 export type SplitVpnTunnelMode = 'TCP' | 'UDP' | 'HYBRID';
 
+/** Client type, chosen at create time and fixed afterwards. */
+export type SplitVpnType = 'barracuda' | 'netextender';
+
 export interface SplitVpnStatus {
   state: string;
   ip?: string;
@@ -267,13 +270,18 @@ export interface SplitVpnAutoState {
 
 export interface SplitVpn {
   id: string;
-  type: 'barracuda';
+  type: SplitVpnType;
   slot: number;
   name: string;
   server: string;
   port: number;
+  /** Barracuda only (NetExtender always tunnels over TLS). */
   tunnel_mode: SplitVpnTunnelMode;
   username: string;
+  /** NetExtender only: the SonicWall login/authentication domain (e.g. an AD domain), not a DNS split domain. */
+  login_domain?: string;
+  /** NetExtender only: pinned SHA-256 of the gateway's TLS cert (64 lowercase hex); '' = learn on next connect. */
+  cert_sha256?: string;
   group_ids: string[];
   domains: string[];
   cidrs: string[];
@@ -300,20 +308,29 @@ export interface SplitVpn {
 export interface SplitVpnRuntime {
   installed: boolean;
   files?: Record<string, boolean>;
-  /** Install sources present on the app host, in the local runtime/ folder. */
-  local_files?: { barracuda_archive: boolean; qemu: boolean };
+  /**
+   * Install sources cached on the app host, in the local runtime/ folder.
+   * Barracuda: {barracuda_archive, qemu} — must be put there by hand.
+   * NetExtender: {netextender, libc6, bsdutils} — missing ones are downloaded on install.
+   */
+  local_files?: Record<string, boolean>;
   error?: string;
 }
 
+/** Runtime state per client type. */
+export type SplitVpnRuntimes = Partial<Record<SplitVpnType, SplitVpnRuntime>>;
+
 export interface SplitVpnOverview {
   vpns: SplitVpn[];
-  runtime: SplitVpnRuntime;
+  runtime: SplitVpnRuntimes;
   max: number;
 }
 
 export interface SplitVpnConnectResult extends SplitVpnStatus {
   log?: string;
   rc?: number;
+  /** NetExtender: fingerprint of the certificate the gateway presented. */
+  cert_sha256?: string | null;
 }
 
 // ── Toast ──────────────────────────────────────────────────────────────────

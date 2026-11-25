@@ -120,6 +120,10 @@
 
         {#if error}
           <div class="connect-error" role="alert">{error}</div>
+          {#if /certificate changed/i.test(error)}
+            <p class="auto-note">The gateway presented a different TLS certificate than the pinned one. If it was legitimately
+              replaced, edit this VPN and clear the server certificate under Advanced to learn the new one.</p>
+          {/if}
           {#if log}
             <details class="log-details">
               <summary>Client log</summary>

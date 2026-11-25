@@ -1,8 +1,9 @@
 """Split VPN tools — third-party VPNs (e.g. a company VPN) for selected destinations.
 
-A Split VPN runs a third-party VPN client (currently Barracuda CloudGen) on
-the router and carries only selected destinations (work domains / IP ranges)
-for selected groups. Those groups keep their Proton VPN for everything else.
+A Split VPN runs a third-party VPN client (Barracuda CloudGen, or SonicWall
+NetExtender SSL VPN) on the router and carries only selected destinations
+(work domains / IP ranges) for selected groups. Those groups keep their
+Proton VPN for everything else.
 """
 
 from __future__ import annotations
@@ -16,7 +17,8 @@ from mcp_server.api_client import FlintAPI
 # Connecting performs the full VPN handshake on the router (incl. OTP
 # verification) and can take up to ~2.5 minutes.
 CONNECT_TIMEOUT = 210.0
-# Installing the runtime verifies the local runtime/ files and uploads them to the router.
+# Installing the runtime verifies (Barracuda) or downloads + verifies (NetExtender)
+# the client files and uploads them to the router.
 INSTALL_TIMEOUT = 660.0
 
 
@@ -25,23 +27,29 @@ def register(mcp: FastMCP, api: FlintAPI) -> None:
     def flint_list_split_vpns(live: bool = True) -> str:
         """List all Split VPNs, the router runtime status, and the slot limit.
 
-        A Split VPN is a third-party VPN (e.g. a company Barracuda VPN) that
-        carries only selected destinations (domains / IP ranges) for selected
-        groups; those groups keep their Proton VPN for everything else.
+        A Split VPN is a third-party VPN (e.g. a company Barracuda CloudGen or
+        SonicWall NetExtender VPN) that carries only selected destinations
+        (domains / IP ranges) for selected groups; those groups keep their
+        Proton VPN for everything else.
 
         Args:
             live: True (default) to include live connection status read from
                   the router; False for stored config only (faster).
 
         Returns:
-        - vpns: each with id, name, server, port, tunnel_mode, username,
-          group_ids, domains, cidrs, use_pushed_routes, enabled,
-          pushed_routes, pushed_dns, last_connected_at, has_password, and
+        - vpns: each with id, type ("barracuda" | "netextender"), name,
+          server, port, tunnel_mode (Barracuda only), login_domain and
+          cert_sha256 (NetExtender only), username, group_ids, domains,
+          cidrs, use_pushed_routes, enabled, pushed_routes, pushed_dns,
+          last_connected_at, has_password, and
           status {state, ip, gateway, dns, routes, connected, error?}
-        - runtime: {installed, files?, local_files?, error?} — whether the
-          VPN client binaries are on the router, and which install sources
-          ({barracuda_archive, qemu}) exist in the app's local runtime/ folder
-          (see flint_install_split_vpn_runtime)
+        - runtime: per client type, {barracuda: {...}, netextender: {...}},
+          each {installed, files?, local_files?, error?} — whether that
+          client's binaries are on the router, and which install sources are
+          in the app's local runtime/ folder (barracuda: {barracuda_archive,
+          qemu}, needed by hand; netextender: {netextender, libc6, bsdutils},
+          downloaded on install when missing). See
+          flint_install_split_vpn_runtime.
         - max: maximum number of Split VPNs supported
         """
         result = api.get("/api/split-vpns", live="1" if live else "0")
@@ -59,8 +67,11 @@ def register(mcp: FastMCP, api: FlintAPI) -> None:
         totp_secret: str | None = None,
         domains: list[str] | None = None,
         cidrs: list[str] | None = None,
-        port: int = 691,
+        type: str = "barracuda",
+        port: int | None = None,
         tunnel_mode: str = "TCP",
+        login_domain: str | None = None,
+        cert_sha256: str | None = None,
         use_pushed_routes: bool = True,
         enabled: bool = True,
         auto_connect: bool = True,
@@ -69,7 +80,8 @@ def register(mcp: FastMCP, api: FlintAPI) -> None:
         presence_grace_min: int = 5,
         yield_to_device_tunnel: bool = True,
     ) -> str:
-        """Create a Split VPN (Barracuda CloudGen). Does not connect it.
+        """Create a Split VPN (Barracuda CloudGen or SonicWall NetExtender).
+        Does not connect it. The type cannot be changed afterwards.
 
         Credentials come from one of two places:
         - secret_ref (preferred): name of an entry under ``split_vpns`` in the
@@ -96,8 +108,17 @@ def register(mcp: FastMCP, api: FlintAPI) -> None:
                      e.g. ["corp.example.com"]
             cidrs: IPv4 networks routed through this VPN, e.g. ["10.20.0.0/16"].
                    Default routes (0.0.0.0/0) are rejected.
-            port: Server port (default 691)
-            tunnel_mode: "TCP" (default), "UDP" or "HYBRID"
+            type: "barracuda" (Barracuda CloudGen, default) or "netextender"
+                  (SonicWall NetExtender SSL VPN)
+            port: Server port (default: 691 for barracuda, 4433 for netextender)
+            tunnel_mode: Barracuda only: "TCP" (default), "UDP" or "HYBRID"
+            login_domain: NetExtender only: the SonicWall login domain the
+                          client asks for (e.g. an AD domain such as
+                          "ad.example.com"). Not the same as `domains`.
+            cert_sha256: NetExtender only: pinned SHA-256 fingerprint of the
+                         gateway's TLS certificate (hex, colons allowed).
+                         Omit to learn it on the first connect (trust on
+                         first use).
             use_pushed_routes: Also route networks the server pushes on connect
             enabled: Whether routing rules are active
             auto_connect: Connect automatically after unlock and reconnect
@@ -112,9 +133,9 @@ def register(mcp: FastMCP, api: FlintAPI) -> None:
                                     own VPN client
         """
         body: dict = {
+            "type": type,
             "name": name,
             "server": server,
-            "port": port,
             "tunnel_mode": tunnel_mode,
             "group_ids": group_ids,
             "domains": domains or [],
@@ -127,9 +148,12 @@ def register(mcp: FastMCP, api: FlintAPI) -> None:
             "presence_grace_min": presence_grace_min,
             "yield_to_device_tunnel": yield_to_device_tunnel,
         }
+        if port is not None:   # otherwise the backend picks the type's default
+            body["port"] = port
         for key, val in (("username", username), ("password", password),
                          ("master_password", master_password), ("secret_ref", secret_ref),
-                         ("totp_secret", totp_secret)):
+                         ("totp_secret", totp_secret), ("login_domain", login_domain),
+                         ("cert_sha256", cert_sha256)):
             if val:
                 body[key] = val
         result = api.post("/api/split-vpns", json=body)
@@ -142,6 +166,8 @@ def register(mcp: FastMCP, api: FlintAPI) -> None:
         server: str | None = None,
         port: int | None = None,
         tunnel_mode: str | None = None,
+        login_domain: str | None = None,
+        cert_sha256: str | None = None,
         username: str | None = None,
         group_ids: list[str] | None = None,
         domains: list[str] | None = None,
@@ -158,7 +184,8 @@ def register(mcp: FastMCP, api: FlintAPI) -> None:
         totp_secret: str | None = None,
         master_password: str | None = None,
     ) -> str:
-        """Update a Split VPN. Only the fields you pass are changed.
+        """Update a Split VPN. Only the fields you pass are changed. The type
+        (barracuda / netextender) is fixed at create time.
 
         List fields (group_ids, domains, cidrs) REPLACE the existing list —
         pass the full desired list, not just additions.
@@ -172,7 +199,13 @@ def register(mcp: FastMCP, api: FlintAPI) -> None:
             name: Display name
             server: VPN server hostname or IP
             port: Server port
-            tunnel_mode: "TCP", "UDP" or "HYBRID"
+            tunnel_mode: Barracuda only: "TCP", "UDP" or "HYBRID"
+            login_domain: NetExtender only: SonicWall login domain ("" to clear)
+            cert_sha256: NetExtender only: pinned gateway certificate SHA-256.
+                         "" clears the pin so the next connect learns the
+                         certificate again (after a legitimate certificate
+                         change, e.g. when connect reports "server
+                         certificate changed").
             username: VPN account username
             group_ids: Group (profile) IDs that use this VPN (full list)
             domains: Domains routed through this VPN (full list)
@@ -195,6 +228,8 @@ def register(mcp: FastMCP, api: FlintAPI) -> None:
             "server": server,
             "port": port,
             "tunnel_mode": tunnel_mode,
+            "login_domain": login_domain,
+            "cert_sha256": cert_sha256,
             "username": username,
             "group_ids": group_ids,
             "domains": domains,
@@ -242,8 +277,11 @@ def register(mcp: FastMCP, api: FlintAPI) -> None:
             vpn_id: Split VPN ID (e.g. "sv_a1b2c3d4")
             otp: Optional explicit one-time code (overrides the TOTP secret)
 
-        Returns the connection status, the client log, and the exit code (rc).
-        If it fails, check the log for the reason (wrong OTP, auth failure).
+        Returns the connection status, the client log, the exit code (rc), and
+        possibly error (e.g. "server certificate changed") and, for NetExtender,
+        cert_sha256 (the certificate the gateway presented; pinned
+        automatically on the first connect). If it fails, check error and the
+        log for the reason (wrong OTP, auth failure, certificate change).
         """
         result = api.post(
             f"/api/split-vpns/{vpn_id}/connect",
@@ -276,15 +314,26 @@ def register(mcp: FastMCP, api: FlintAPI) -> None:
         return json.dumps(result, indent=2)
 
     @mcp.tool()
-    def flint_install_split_vpn_runtime() -> str:
-        """Install the Split VPN client runtime on the router.
+    def flint_install_split_vpn_runtime(type: str = "barracuda") -> str:
+        """Install a Split VPN client runtime on the router.
 
-        Nothing is downloaded: verifies the files in the app's local
-        runtime/ folder (Barracuda 5.3.10 archive from the vendor portal,
-        pinned checksum; qemu built by tools/qemu/build.sh) and uploads them
-        to the router. Fails naming the file if one is missing. Needed once
-        before any Split VPN can connect (check runtime.installed in
-        flint_list_split_vpns). Can take several minutes.
+        - barracuda: nothing is downloaded — verifies the files in the app's
+          local runtime/ folder (Barracuda 5.3.10 archive from the vendor
+          portal, pinned checksum; qemu built by tools/qemu/build.sh) and
+          uploads them. Fails naming the file if one is missing.
+        - netextender: downloads SonicWall's public ARM64 NetExtender build
+          and Debian's arm64 glibc (or reuses copies cached in runtime/),
+          verifies every file's pinned sha256 and uploads them.
+
+        Needed once per type before a Split VPN of that type can connect
+        (check runtime.<type>.installed in flint_list_split_vpns). Can take
+        several minutes.
+
+        Args:
+            type: "barracuda" (default) or "netextender"
+
+        Returns that type's runtime status {installed, files, local_files}.
         """
-        result = api.post("/api/split-vpns/runtime/install", timeout=INSTALL_TIMEOUT)
+        result = api.post("/api/split-vpns/runtime/install", json={"type": type},
+                          timeout=INSTALL_TIMEOUT)
         return json.dumps(result, indent=2)
