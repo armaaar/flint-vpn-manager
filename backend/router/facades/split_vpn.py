@@ -366,6 +366,17 @@ iptables -P FORWARD DROP
 iptables -F FORWARD
 iptables -t nat -F POSTROUTING
 iptables -t mangle -F FORWARD
+iptables -t mangle -F PREROUTING
+# Replies to LAN clients must leave via the veth even when the client
+# installs tunnel-all routes (NetExtender: 0.0.0.0/1 + 128.0.0.0/1 beat the
+# default route, so SYN-ACKs went back into the tunnel). Connections that
+# enter from the veth are connmarked; their packets from anywhere else get
+# fwmark 1 -> table 100 -> back through the veth.
+iptables -t mangle -A PREROUTING -i $N -j CONNMARK --set-mark 0x1/0x1
+iptables -t mangle -A PREROUTING ! -i $N -m connmark --mark 0x1/0x1 -j MARK --set-mark 0x1/0x1
+ip rule del fwmark 0x1/0x1 lookup 100 2>/dev/null
+ip rule add fwmark 0x1/0x1 lookup 100 priority 100
+ip route replace default via $HIP dev $N table 100
 # Barracuda 5.1.x creates tun0, 5.3.x an L3 tap0; NetExtender snwl_ssltunnel
 for T in tun+ tap+ snwl+; do
   iptables -A FORWARD -i $N -o \$T -j ACCEPT

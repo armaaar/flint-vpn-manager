@@ -384,3 +384,11 @@ def test_gateway_excluded_from_destinations_and_split_dns():
                                    "exclude_hosts": ["vpn.corp.example", "vpn.other.example"]}])
     assert "server=/vpn.corp.example/#" in snip
     assert "vpn.other.example" not in snip
+
+
+def test_namespace_returns_lan_replies_via_veth_despite_tunnel_all_routes():
+    script = build_ctl_script()
+    assert "-i $N -j CONNMARK --set-mark 0x1/0x1" in script
+    assert "! -i $N -m connmark --mark 0x1/0x1 -j MARK --set-mark 0x1/0x1" in script
+    assert "ip rule add fwmark 0x1/0x1 lookup 100 priority 100" in script
+    assert "ip route replace default via $HIP dev $N table 100" in script

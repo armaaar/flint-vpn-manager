@@ -199,6 +199,27 @@ works from the LAN path (veth → namespace → `snwl_ssltunnel`), and all rules
 survive `firewall reload`. The gateway's certificate had expired; the pin
 learned on first connect is what protects the connection.
 
+## Replies to LAN clients leave the namespace via the veth (connmark)
+
+A tunnel-all client installs `0.0.0.0/1` + `128.0.0.0/1` via its tunnel inside
+the namespace. Those beat the namespace's `default via 10.250.N.1`, so replies
+to LAN clients (de-MASQUERADEd back to e.g. `192.168.11.x`) were routed back
+into the tunnel and dropped by FORWARD. Seen live with NetExtender: conntrack
+stuck in `SYN_RECV`, while the same server answered fine from inside the
+namespace (its own tunnel-address source was fine, only forwarded LAN traffic
+broke). `ns_up` therefore adds, inside the namespace:
+
+```
+iptables -t mangle -A PREROUTING -i fvsvNn -j CONNMARK --set-mark 0x1/0x1
+iptables -t mangle -A PREROUTING ! -i fvsvNn -m connmark --mark 0x1/0x1 -j MARK --set-mark 0x1/0x1
+ip rule add fwmark 0x1/0x1 lookup 100 priority 100
+ip route replace default via 10.250.N.1 dev fvsvNn table 100
+```
+
+Only packets of connections that entered from the veth are steered. The
+client's own outer connection starts locally (OUTPUT, never connmarked), and
+forward-direction packets from the veth keep normal routing into the tunnel.
+
 ## The VPN gateway is never routed into its own tunnel
 
 With split-horizon DNS the gateway's own name often sits under the routed
