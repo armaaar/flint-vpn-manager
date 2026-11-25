@@ -68,6 +68,9 @@ _EDITABLE = ("name", "server", "port", "tunnel_mode", "username", "group_ids",
 _MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 _CONNECT_MODES = ("always", "presence")
 _SECRET_REF_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# Pushed routes broader than this are never routed: tunnel-all servers push
+# 0.0.0.0/1 + 128.0.0.0/1, which would divert the groups' entire traffic.
+_MIN_PUSHED_PREFIX = 8
 # Don't submit a code that expires mid-handshake (emulated client + AD auth)
 _MIN_CODE_LIFETIME = 10
 # Auto-reconnect monitor
@@ -448,9 +451,18 @@ class SplitVpnService:
 
     def _record_pushed(self, vpn_id: str, status: dict) -> None:
         vpns = self._vpns()
+        routes = list(status.get("routes") or [])
+        usable = _usable_pushed(routes)
+        if len(usable) != len(routes) or status.get("tunnel_all"):
+            log.warning(
+                f"Split VPN {vpn_id}: the server tunnels everything (pushed "
+                f"{[r for r in routes if r not in usable] or 'tunnel-all'}); only the "
+                f"configured domains and ranges are routed through it"
+            )
         for v in vpns:
             if v["id"] == vpn_id:
-                v["pushed_routes"] = list(status.get("routes") or [])
+                v["pushed_routes"] = usable
+                v["tunnel_all"] = bool(status.get("tunnel_all")) or len(usable) != len(routes)
                 v["pushed_dns"] = list(status.get("dns") or [])
                 v["last_connected_at"] = int(time.time())
         self._save_vpns(vpns)
@@ -474,7 +486,7 @@ class SplitVpnService:
         for v in vpns:
             cidrs = list(v.get("cidrs") or [])
             if v.get("use_pushed_routes", True):
-                cidrs += v.get("pushed_routes") or []
+                cidrs += _usable_pushed(v.get("pushed_routes") or [])
             instances.append({
                 "slot": v["slot"],
                 "group_ipsets": [group_map[g] for g in v["group_ids"] if g in group_map],
@@ -482,6 +494,8 @@ class SplitVpnService:
                 "cidrs": cidrs,
                 "dns_servers": list(v.get("pushed_dns") or []),
                 "domains": list(v.get("domains") or []),
+                "exclude_hosts": [v["server"]],
+                "exclude_ips": self._gateway_ips(v["server"]),
                 # "main" too: while a VPN group's tunnel is down its devices'
                 # DNS falls back to the main dnsmasq (the tunnel's instance
                 # is gone), and work names must still resolve.
@@ -770,6 +784,15 @@ class SplitVpnService:
 
 
 _DOWN_STATES = {"DOWN", "DISCONNECTED", "CONNECTING", "RECONNECTING", "UNKNOWN"}
+
+
+def _usable_pushed(routes: list) -> list[str]:
+    out = []
+    for r in routes:
+        n = normalize_cidr(r)
+        if n and int(n.split("/")[1]) >= _MIN_PUSHED_PREFIX and n not in out:
+            out.append(n)
+    return out
 
 
 def _is_connected(status: dict) -> bool:

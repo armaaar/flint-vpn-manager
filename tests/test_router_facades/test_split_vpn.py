@@ -333,3 +333,54 @@ class TestNetExtender:
     def test_scrub_log_strips_terminal_codes(self):
         from router.facades.split_vpn import _scrub_log
         assert _scrub_log("\x1b[2KAuthenticating...\r\n") == "Authenticating...\n"
+
+
+def test_ctl_script_answers_two_step_passcode_prompt():
+    script = build_ctl_script()
+    assert "grep -q 'I:Input Passcode'" in script and "printf 'I\\n' >&3" in script
+    assert "grep -q 'Input the passcode'" in script and "printf '%s\\n' \"$OTP\" >&3" in script
+
+
+class TestParseNxStatus:
+    RAW = """{
+\t"server": "vpn.example.com:4433",
+\t"proto": "sslvpn",
+\t"ipv4": "192.0.2.2",
+\t"nameServers": "10.0.0.4,10.0.1.14",
+\t"domainSuffixes": "",
+\t"routesv4": "0.0.0.0/1,128.0.0.0/1",
+\t"tunnelAll": true
+}
+NetExtender has been connected.
+
+IPv4 Routes     : TunnelAll Mode
+"""
+
+    def test_tunnel_all_drops_routes(self):
+        from router.facades.split_vpn import parse_nx_status
+        st = parse_nx_status(self.RAW)
+        assert st["state"] == "CONNECTED" and st["ip"] == "192.0.2.2"
+        assert st["dns"] == ["10.0.0.4", "10.0.1.14"]
+        assert st["routes"] == [] and st["tunnel_all"] is True
+
+    def test_split_routes_kept(self):
+        from router.facades.split_vpn import parse_nx_status
+        raw = self.RAW.replace("0.0.0.0/1,128.0.0.0/1", "10.0.0.0/16, 10.1.2.0/24").replace("true", "false")
+        assert parse_nx_status(raw)["routes"] == ["10.0.0.0/16", "10.1.2.0/24"]
+
+    def test_disconnected(self):
+        from router.facades.split_vpn import parse_nx_status
+        st = parse_nx_status("NetExtender is disconnected.\n")
+        assert st["state"] == "DOWN" and st["ip"] == ""
+        assert parse_nx_status("STATE:       DOWN")["state"] == "DOWN"
+
+
+def test_gateway_excluded_from_destinations_and_split_dns():
+    cmds = build_routing_commands([{"slot": 1, "group_ipsets": [], "src_macs": [],
+                                    "cidrs": ["198.51.100.0/24"], "exclude_ips": ["198.51.100.7", "bad"]}])
+    assert "ipset add fvpn_sv1_dst 198.51.100.7/32 nomatch -exist" in cmds
+    assert not any("bad" in c for c in cmds)
+    snip = build_dnsmasq_snippet([{"slot": 1, "domains": ["corp.example"], "dns_servers": ["10.0.0.4"],
+                                   "exclude_hosts": ["vpn.corp.example", "vpn.other.example"]}])
+    assert "server=/vpn.corp.example/#" in snip
+    assert "vpn.other.example" not in snip

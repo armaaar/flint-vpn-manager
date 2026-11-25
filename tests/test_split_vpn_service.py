@@ -34,6 +34,7 @@ def env():
          patch.object(svc_mod, "_expected_runtime_hashes",
                       return_value={**hashes, "qemu-x86_64": "localbuild"}), \
          patch("persistence.profile_store.load", return_value=PROFILES), \
+         patch.object(SplitVpnService, "_gateway_ips", return_value=["198.51.100.7"]), \
          patch.object(SplitVpnService, "_group_members",
                       return_value={"aa:bb:cc:dd:ee:01": "g_work", "aa:bb:cc:dd:ee:02": "g_off"}):
         sm.get_config.side_effect = lambda: config
@@ -417,3 +418,17 @@ class TestNetExtender:
             env["svc"].install_runtime("netextender")
         uploaded = {c.args[0] for c in env["router"].split_vpn.install_runtime_file.call_args_list}
         assert uploaded == set(files)
+
+
+def test_tunnel_all_routes_never_applied(env):
+    vpn = _create(env)
+    env["router"].split_vpn.connect.return_value = {
+        "state": "CONNECTED", "ip": "192.0.2.2", "dns": ["10.0.0.4"],
+        "routes": ["0.0.0.0/1", "128.0.0.0/1", "10.7.0.0/16"]}
+    env["svc"].connect(vpn["id"], "123456")
+    stored = env["config"]["split_vpns"]["vpns"][0]
+    assert stored["pushed_routes"] == ["10.7.0.0/16"] and stored["tunnel_all"] is True
+    stored["pushed_routes"] = ["0.0.0.0/1", "10.7.0.0/16"]   # e.g. an older config
+    env["svc"].reapply_all()
+    inst = env["router"].split_vpn.apply_routing.call_args.args[0][0]
+    assert "0.0.0.0/1" not in inst["cidrs"] and "10.7.0.0/16" in inst["cidrs"]

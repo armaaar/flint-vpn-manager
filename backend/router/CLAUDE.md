@@ -71,6 +71,7 @@ message queues aren't per-slot).
 **NetExtender** slots (`nx.conf` in the slot dir) run SonicWall's native ARM64
 `NEService`/`nxcli` through the bundled glibc loader in `bin/nx/`
 (`ld-linux-aarch64.so.1 --library-path`, the router is musl). nxcli needs
-a pty: it runs under util-linux `script` reading a FIFO, and svctl types the
-OTP when "Input the passcode:" appears. svctl pins the gateway cert itself
+a pty: it runs under util-linux `script` reading a FIFO, and svctl answers
+"(I:Input Passcode, Q:Quit)" with `I`, then "Input the passcode:" with the
+OTP (each answer newline-terminated). svctl pins the gateway cert itself
 (`openssl s_client`) before running nxcli with `--always-trust`.

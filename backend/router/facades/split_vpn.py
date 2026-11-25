@@ -270,57 +270,50 @@ def normalize_fingerprint(value: str) -> str | None:
 
 
 def parse_nx_status(raw: str) -> dict:
-    """Parse ``nxcli status -f`` (JSON), falling back to the text output.
+    """Parse svctl's NetExtender status: ``nxcli status -f`` (JSON) followed
+    by the plain ``nxcli status`` text.
 
-    Field names vary between NetExtender builds, so keys are matched
-    loosely: anything naming the state, the client IP, DNS servers and
-    routes (``x.x.x.x/len`` or ``x.x.x.x/mask``).
+    Seen live (10.3.6)::
+
+        {"server": "vpn.example.com:4433", "proto": "sslvpn",
+         "ipv4": "192.0.2.2", "nameServers": "10.0.0.4,10.0.1.14",
+         "domainSuffixes": "", "routesv4": "0.0.0.0/1,128.0.0.0/1",
+         "tunnelAll": true, ...}
+        NetExtender has been connected.
+
+    The JSON has no state field; the text says "has been connected" /
+    "is disconnected". A tunnel-all server pushes 0.0.0.0/1 + 128.0.0.0/1,
+    which must never be routed (it would divert the groups' entire traffic),
+    so with ``tunnelAll`` the routes are dropped and ``tunnel_all`` is set:
+    destinations then come only from the configured domains and ranges.
     """
     import json
 
-    result: dict = {"state": "DOWN", "ip": "", "gateway": "", "dns": [], "routes": []}
     text = raw or ""
-    start = text.find("{")
-    data = None
-    if start >= 0:
-        try:
-            data = json.loads(text[start:text.rfind("}") + 1])
-        except ValueError:
-            data = None
-    if data is None:
-        if re.search(r"\bis connected\b|\bConnected\b", text) and "disconnected" not in text.lower():
-            result["state"] = "CONNECTED"
+    result: dict = {"state": "DOWN", "ip": "", "gateway": "", "dns": [], "routes": [],
+                    "tunnel_all": False}
+    if re.search(r"\b(has been|is) connected\b", text, re.I):
+        result["state"] = "CONNECTED"
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < start:
         return result
-
-    def walk(obj, path=""):
-        if isinstance(obj, dict):
-            for k, v in obj.items():
-                yield from walk(v, f"{path}.{k}".lower())
-        elif isinstance(obj, list):
-            for v in obj:
-                yield from walk(v, path)
-        else:
-            yield path, obj
-
-    for path, val in walk(data):
-        key = path.rsplit(".", 1)[-1]
-        sval = str(val).strip()
-        if key in ("state", "status", "connectionstate", "connstate", "appstate") and not result.get("_state"):
-            up = sval.upper().replace("STATE", "")
-            result["state"] = "CONNECTED" if up in ("CONNECTED", "ONLINE", "UP", "ESTABLISHED") else up or "DOWN"
-            result["_state"] = True
-        elif key in ("ip", "ipv4", "clientip", "virtualip", "assignedip", "ipaddress", "localip") and _is_ipv4(sval):
-            result["ip"] = result["ip"] or sval
-        elif "dns" in path and "suffix" not in path and "domain" not in path:
-            for tok in re.split(r"[\s,;]+", sval):
-                if _is_ipv4(tok) and tok not in result["dns"]:
-                    result["dns"].append(tok)
-        elif "route" in path:
-            for tok in re.split(r"[\s,;]+", sval):
-                cidr = normalize_cidr(tok) if ("/" in tok or _is_ipv4(tok)) else None
-                if cidr and cidr not in result["routes"]:
-                    result["routes"].append(cidr)
-    result.pop("_state", None)
+    try:
+        data = json.loads(text[start:end + 1])
+    except ValueError:
+        return result
+    if not isinstance(data, dict):
+        return result
+    ip = str(data.get("ipv4") or "").strip()
+    result["ip"] = ip if _is_ipv4(ip) else ""
+    for tok in re.split(r"[\s,;]+", str(data.get("nameServers") or "")):
+        if _is_ipv4(tok) and tok not in result["dns"]:
+            result["dns"].append(tok)
+    result["tunnel_all"] = bool(data.get("tunnelAll"))
+    if not result["tunnel_all"]:
+        for tok in re.split(r"[\s,;]+", str(data.get("routesv4") or "")):
+            cidr = normalize_cidr(tok) if tok else None
+            if cidr and cidr not in result["routes"]:
+                result["routes"].append(cidr)
     return result
 
 
@@ -372,8 +365,8 @@ iptables -P FORWARD DROP
 iptables -F FORWARD
 iptables -t nat -F POSTROUTING
 iptables -t mangle -F FORWARD
-# 5.1.x creates tun0, 5.3.x an L3 tap0 - allow both
-for T in tun+ tap+; do
+# Barracuda 5.1.x creates tun0, 5.3.x an L3 tap0; NetExtender snwl_ssltunnel
+for T in tun+ tap+ snwl+; do
   iptables -A FORWARD -i $N -o \$T -j ACCEPT
   iptables -A FORWARD -i \$T -o $N -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
   iptables -t nat -A POSTROUTING -o \$T -j MASQUERADE
@@ -419,7 +412,7 @@ NXL="$NXB/ld-linux-aarch64.so.1 --library-path $NXB"
 is_nx() { [ -f $DIR/nx.conf ]; }
 nxcli() { ip netns exec $NS env SHELL=/bin/sh $NXL $NXB/script -qefc "$NXL $NXB/nxcli $*" /dev/null </dev/null; }
 nx_up() { ns_alive && nxcli status >/dev/null 2>&1; }
-nx_connected() { nxcli status 2>/dev/null | grep -qi 'is connected'; }
+nx_connected() { nxcli status 2>/dev/null | grep -qiE 'has been connected|is connected'; }
 
 nx_start() {
   LOGIN=$1
@@ -449,16 +442,20 @@ nx_start() {
     /dev/null < $FIFO > $DIR/connect.log 2>&1 &
   CPID=$!
   exec 3>$FIFO
-  SENT=0; n=0; RC=1
+  # 2FA dialogue (line-based prompts on the pty):
+  #   "Do you want to proceed? (I:Input Passcode, Q:Quit)" -> I
+  #   "Input the passcode:"                                 -> code
+  STEP=0; n=0; RC=1
   while :; do
-    if [ $SENT = 0 ] && grep -qi 'passcode' $DIR/connect.log; then printf '%s\n' "$OTP" >&3; SENT=1; fi
+    if [ $STEP = 0 ] && grep -q 'I:Input Passcode' $DIR/connect.log; then printf 'I\n' >&3; STEP=1; fi
+    if [ $STEP -lt 2 ] && grep -q 'Input the passcode' $DIR/connect.log; then printf '%s\n' "$OTP" >&3; STEP=2; fi
     if nx_connected; then RC=0; break; fi
     kill -0 $CPID 2>/dev/null || break
     n=$((n+1)); [ $n -gt 150 ] && break
     sleep 1
   done
   exec 3>&-
-  # the pty may echo the typed code; it's digits only, so safe in a sed pattern
+  # the pty echoes the typed code; it's digits only, so safe in a sed pattern
   case "$OTP" in *[!0-9]*|'') ;; *) sed -i "s/$OTP/******/g" $DIR/connect.log ;; esac
   unset PW OTP
   echo "RC: $RC"
@@ -562,6 +559,11 @@ def build_routing_commands(instances: list[dict]) -> list[str]:
             f"ipset create {ipset} hash:net -exist",
             f"ipset flush {ipset}",
         ]
+        # The VPN gateway itself must never be diverted into its own tunnel
+        # (a device running its own client would break). hash:net "nomatch"
+        # entries win over covering ranges, and dnsmasq can't re-add them.
+        for ip in sorted({x for x in inst.get("exclude_ips", []) if _is_ipv4(x)}):
+            cmds.append(f"ipset add {ipset} {ip}/32 nomatch -exist")
         for cidr in sorted({c for c in (normalize_cidr(x) for x in inst.get("cidrs", [])) if c}):
             cmds.append(f"ipset add {ipset} {cidr} -exist")
         src_set = slot_src_ipset(slot)
@@ -620,9 +622,12 @@ def build_routing_commands(instances: list[dict]) -> list[str]:
 def build_dnsmasq_snippet(entries: list[dict]) -> str:
     """dnsmasq lines for one dnsmasq instance.
 
-    Each entry: ``slot``, ``domains``, ``dns_servers``. Domains are resolved
-    by the VPN's DNS (through the tunnel) and their answers are added to the
-    slot's destination ipset so the traffic follows.
+    Each entry: ``slot``, ``domains``, ``dns_servers``, optional
+    ``exclude_hosts``. Domains are resolved by the VPN's DNS (through the
+    tunnel) and their answers are added to the slot's destination ipset so
+    the traffic follows. An excluded host under one of the domains (the VPN
+    gateway: split-horizon DNS gives it an internal address) keeps resolving
+    through the normal upstream (``server=/host/#``).
     """
     lines = ["# Flint VPN Manager split VPNs - auto-generated"]
     for e in entries:
@@ -633,6 +638,10 @@ def build_dnsmasq_snippet(entries: list[dict]) -> str:
         for dns in e.get("dns_servers", []):
             if _is_ipv4(dns):
                 lines.append(f"server=/{path}/{dns}")
+        for host in e.get("exclude_hosts", []):
+            host = str(host).strip(".").lower()
+            if _SAFE_DOMAIN_RE.match(host) and any(host == d or host.endswith("." + d) for d in domains):
+                lines.append(f"server=/{host}/#")
         lines.append(f"ipset=/{path}/{slot_ipset(_check_slot(e['slot']))}")
     return "\n".join(lines) + "\n"
 

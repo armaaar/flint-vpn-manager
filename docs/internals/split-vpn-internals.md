@@ -154,9 +154,11 @@ through the namespace; everything else from the Work group goes via Proton.
 - **nxcli needs a TTY.** Every command, even `--help`, fails with "Failed to
   set terminal to raw mode" without one. util-linux `script -qefc` (from the
   bsdutils deb, same glibc) supplies a pty. For connect, `script` reads from
-  a FIFO that svctl holds open; when `Input the passcode:` shows up in
-  `connect.log`, svctl writes the TOTP code into it. The code is then
-  replaced by `******` in the log in case the pty echoed it.
+  a FIFO that svctl holds open and answers the 2FA dialogue from
+  `connect.log` (line-based prompts):
+  `Do you want to proceed? (I:Input Passcode, Q:Quit)` → `I`, then
+  `Input the passcode:` → the TOTP code. The pty echoes the code, so
+  svctl replaces it with `******` in the log afterwards.
 - **Secrets** reach svctl on stdin from a 0600 tmpfs file (as for Barracuda),
   then the pty shell's environment (`NXPW`, `NXLOGIN`), never the
   `script -c` command string. The inner shell expands them onto nxcli's argv,
