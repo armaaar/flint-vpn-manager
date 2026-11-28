@@ -1215,7 +1215,7 @@ class TestBackupAndRestore:
         if ps.STORE_FILE.exists():
             ps.STORE_FILE.unlink()
 
-        # Mock router's read_file to return a backup with newer timestamp
+        # Mock the router to return a backup with newer timestamp
         from datetime import datetime, timezone, timedelta
         backup = {
             "_meta": {
@@ -1230,7 +1230,7 @@ class TestBackupAndRestore:
                 "device_lan_overrides": {},
             },
         }
-        app_mod._reg.router.read_file.return_value = json.dumps(backup)
+        app_mod._reg.router.exec.return_value = json.dumps(backup)
         app_mod._reg.router.get_router_fingerprint.return_value = "aa:bb:cc:11:22:33"
 
         check_and_auto_restore(app_mod._reg.router)
@@ -1254,7 +1254,7 @@ class TestBackupAndRestore:
                                    "is_guest": False}],
                      "device_assignments": {}, "device_lan_overrides": {}},
         }
-        app_mod._reg.router.read_file.return_value = json.dumps(backup)
+        app_mod._reg.router.exec.return_value = json.dumps(backup)
         app_mod._reg.router.get_router_fingerprint.return_value = "ff:ee:dd:cc:bb:aa"
 
         check_and_auto_restore(app_mod._reg.router)
@@ -1284,7 +1284,7 @@ class TestBackupAndRestore:
                                    "is_guest": False}],
                      "device_assignments": {}, "device_lan_overrides": {}},
         }
-        app_mod._reg.router.read_file.return_value = json.dumps(backup)
+        app_mod._reg.router.exec.return_value = json.dumps(backup)
         app_mod._reg.router.get_router_fingerprint.return_value = "aa:bb:cc:11:22:33"
 
         check_and_auto_restore(app_mod._reg.router)
@@ -1302,7 +1302,7 @@ class TestBackupAndRestore:
             {"id": "old-profile", "type": "no_vpn", "name": "Old",
              "color": "#000", "icon": "🔒", "is_guest": False},
         ]})
-        app_mod._reg.router.read_file.return_value = ""
+        app_mod._reg.router.exec.return_value = "__FVPN_NO_BACKUP__"
 
         check_and_auto_restore(app_mod._reg.router)
 

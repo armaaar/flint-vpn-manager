@@ -673,7 +673,7 @@ class TestBackupRestore:
             },
             "data": backup_data,
         }
-        mock_router.read_file.return_value = json.dumps(wrapped)
+        mock_router.exec.return_value = json.dumps(wrapped)
 
         check_and_auto_restore(mock_router)
 
@@ -682,7 +682,7 @@ class TestBackupRestore:
     @patch("services.backup_service.ps.save")
     def test_auto_restore_resets_on_new_router(self, mock_save, mock_router):
         """check_and_auto_restore resets to empty store when no backup exists."""
-        mock_router.read_file.return_value = ""
+        mock_router.exec.return_value = "__FVPN_NO_BACKUP__" + "\n"
 
         check_and_auto_restore(mock_router)
 
@@ -694,7 +694,7 @@ class TestBackupRestore:
     @patch("services.backup_service.ps.save")
     def test_auto_restore_leaves_local_on_unparseable(self, mock_save, mock_router):
         """check_and_auto_restore leaves local alone if backup is corrupt."""
-        mock_router.read_file.return_value = "not valid json{{"
+        mock_router.exec.return_value = "not valid json{{"
 
         check_and_auto_restore(mock_router)
 
@@ -703,7 +703,22 @@ class TestBackupRestore:
     @patch("services.backup_service.ps.save")
     def test_auto_restore_leaves_local_on_ssh_failure(self, mock_save, mock_router):
         """check_and_auto_restore leaves local alone if SSH read fails."""
-        mock_router.read_file.side_effect = Exception("SSH connection refused")
+        mock_router.exec.side_effect = OSError(101, "Network is unreachable")
+
+        check_and_auto_restore(mock_router)
+
+        mock_save.assert_not_called()
+
+    @patch("services.backup_service.ps.save")
+    def test_auto_restore_leaves_local_when_router_read_swallows_error(self, mock_save, mock_router):
+        """An unreachable router must not look like a new router.
+
+        ``RouterAPI.read_file`` returns None on SSH failure; restore used to
+        read through it and wiped the store when the app auto-unlocked before
+        the network was up.
+        """
+        mock_router.read_file.return_value = None
+        mock_router.exec.return_value = ""
 
         check_and_auto_restore(mock_router)
 

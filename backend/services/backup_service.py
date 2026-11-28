@@ -25,8 +25,31 @@ log = logging.getLogger("flintvpn")
 
 ROUTER_BACKUP_PATH = "/etc/fvpn/profile_store.bak.json"
 
+# Printed instead of the backup when the file is missing or empty.  Lets
+# restore tell "no backup" (a genuinely new router) from "couldn't ask"
+# (SSH down): ``router.read_file`` returns None for both, and treating an
+# unreachable router as a new one wipes the local store.
+_NO_BACKUP_SENTINEL = "__FVPN_NO_BACKUP__"
+
 
 # ── Backup / Restore ───────────────────────────────────────────────────────
+
+
+def _read_router_backup(router) -> str | None:
+    """Return the raw backup, or None if the router has no backup file.
+
+    Raises when the router can't be read (SSH failure, or no output at
+    all), so the caller never mistakes an unreachable router for a new one.
+    """
+    raw = router.exec(
+        f"if [ -s {ROUTER_BACKUP_PATH} ]; then cat {ROUTER_BACKUP_PATH}; "
+        f"else echo {_NO_BACKUP_SENTINEL}; fi"
+    )
+    if not isinstance(raw, str) or not raw.strip():
+        raise RuntimeError("empty response reading the router backup")
+    if raw.strip() == _NO_BACKUP_SENTINEL:
+        return None
+    return raw
 
 
 def backup_local_state_to_router(router, store_path: Path):
@@ -79,12 +102,14 @@ def check_and_auto_restore(router):
       - Backup exists but unparseable → log warning, leave local alone.
       - No backup file on the router → **reset to empty store** (new router).
       - SSH read failure → log warning, leave local alone (transient error).
+        This includes the app starting before the network is up: the
+        router must positively answer "no backup" before the store is wiped.
 
     Silent operation — no UX, no toasts, no banners.
     """
     try:
         try:
-            raw = router.read_file(ROUTER_BACKUP_PATH)
+            raw = _read_router_backup(router)
         except Exception as e:
             log.warning(f"Auto-restore: SSH read failed, leaving local store: {e}")
             return
