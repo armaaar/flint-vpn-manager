@@ -34,7 +34,7 @@ log = logging.getLogger("flintvpn")
 
 COLLECT_EVERY = 60
 REPAIR_EVERY = 600
-ENRICH_EVERY = 3600
+ENRICH_EVERY = 300   # local lookups only; source data refresh is age-gated in the adapters
 
 
 @dataclass

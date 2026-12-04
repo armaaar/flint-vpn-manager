@@ -486,7 +486,11 @@ class DuckDbActivityRepository:
             unlabelled = cur.execute(
                 "SELECT (SELECT count(*) FROM site_info WHERE updated_at IS NULL), "
                 "(SELECT count(*) FROM ip_info WHERE updated_at IS NULL)").fetchone()
-        size = os.path.getsize(self._path) if self._path != ":memory:" and os.path.exists(self._path) else 0
+        size = 0
+        if self._path != ":memory:":
+            for f in (self._path, f"{self._path}.wal"):   # recent writes live in the WAL until checkpoint
+                if os.path.exists(f):
+                    size += os.path.getsize(f)
         return {
             "dns_queries": dns[0], "connections": conns, "chunks": chunks,
             "open_connections": pending, "first_event": _iso(dns[1]), "last_event": _iso(dns[2]),

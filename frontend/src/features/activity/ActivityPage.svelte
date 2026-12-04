@@ -104,19 +104,31 @@
   });
   onDestroy(() => clearInterval(timer));
 
-  const scopeIds = $derived.by(() => {
-    if (route.scope === 'group') return $profiles.map(p => ({ id: p.id, name: `${p.icon || ''} ${p.name}`.trim() }));
-    if (route.scope === 'device') return [...$devices].sort((a, b) => a.display_name.localeCompare(b.display_name))
+  function idsFor(kind: ActivityScopeKind): { id: string; name: string }[] {
+    if (kind === 'group') return $profiles.map(p => ({ id: p.id, name: `${p.icon || ''} ${p.name}`.trim() }));
+    if (kind === 'device') return [...$devices].sort((a, b) => a.display_name.localeCompare(b.display_name))
       .map(d => ({ id: d.mac, name: d.display_name }));
-    if (route.scope === 'network') return networks;
+    if (kind === 'network') return networks;
     return [];
+  }
+  const scopeIds = $derived(idsFor(route.scope));
+
+  // A kind picked before its list loaded: select its first entry once it arrives.
+  let pendingKind: ActivityScopeKind | null = $state(null);
+  $effect(() => {
+    if (!pendingKind) return;
+    const first = idsFor(pendingKind)[0];
+    if (first) {
+      const kind = pendingKind;
+      pendingKind = null;
+      setScope(kind, first.id);
+    }
   });
 
   function onKindChange(e: Event) {
     const kind = (e.currentTarget as HTMLSelectElement).value as ActivityScopeKind;
-    if (kind === 'all') return setScope('all');
-    const first = kind === 'group' ? $profiles[0]?.id : kind === 'device' ? $devices[0]?.mac : networks[0]?.id;
-    if (first) setScope(kind, first);
+    if (kind === 'all') { pendingKind = null; return setScope('all'); }
+    pendingKind = kind;
   }
 </script>
 
@@ -151,13 +163,15 @@
 
   <div class="controls">
     <div class="scope">
-      <select value={route.scope} onchange={onKindChange} aria-label="Scope">
+      <select value={pendingKind || route.scope} onchange={onKindChange} aria-label="Scope">
         <option value="all">Whole network</option>
         <option value="network">Network</option>
         <option value="group">Group</option>
         <option value="device">Device</option>
       </select>
-      {#if route.scope !== 'all'}
+      {#if pendingKind}
+        <select disabled aria-label="Scope target"><option>Loading…</option></select>
+      {:else if route.scope !== 'all'}
         <select value={route.id} onchange={(e) => setScope(route.scope, (e.currentTarget as HTMLSelectElement).value)} aria-label="Scope target">
           {#if route.id && !scopeIds.some(s => s.id === route.id)}<option value={route.id}>{scopeTitle}</option>{/if}
           {#each scopeIds as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
