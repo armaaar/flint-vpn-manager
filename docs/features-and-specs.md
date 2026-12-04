@@ -194,6 +194,33 @@ Hash route `#lan-access`. Shows:
 
 ---
 
+## Activity
+
+Per-device history of what the network talks to. Off until switched on
+(Activity page banner or Settings → Activity); switching restarts the
+router's DNS once.
+
+- **Collected**: every DNS lookup through the router (device, name, type,
+  result — resolved / cached / blocked by the ad blocker / no such domain —
+  and the answer IPs), every internet connection (destination IP and port,
+  protocol, start/end, bytes and packets each way, the domain it belongs to,
+  and the route it really took: a group's VPN, direct WAN, or a split VPN),
+  and online/usage snapshots of devices once a minute.
+- **Views**: whole network, one LAN network, one group, one device (📈 on
+  group cards and network cards, Activity button in the device modal), over
+  1h–90d. Overview: KPIs, lookups and download over time, top sites by
+  lookups and by data, DNS results, traffic by route, top devices / groups /
+  networks, router-counted usage. DNS and Connections tabs are paged,
+  searchable logs. Clicking a site opens its detail: names looked up, which
+  devices, which servers (and where they are).
+- **Offline-safe**: the router buffers up to 50 MB (about a day) while the app
+  is down; the app catches up and deletes each chunk once saved. History is
+  kept forever on the app host only.
+- **Caveats**: devices using encrypted DNS or hard-coded IPs show destinations
+  as "IP only"; hardware-offloaded direct traffic undercounts bytes.
+
+---
+
 ## Security
 
 - **Master password** — required on each session. Used to derive a key (PBKDF2) that decrypts `secrets.enc` (Fernet / AES-128-CBC + HMAC-SHA256).

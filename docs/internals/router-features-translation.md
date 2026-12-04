@@ -38,6 +38,7 @@ Router default address: **192.168.8.1**. Root login via SSH key at `~/.ssh/id_ed
 26. [Safe vs Unsafe Router Commands (quick reference)](#26-safe-vs-unsafe-commands)
 27. [Router Artifact Index (cross-reference)](#27-router-artifact-index)
 28. [Common debug recipes](#28-common-debug-recipes)
+29. [Activity capture](#29-activity-capture)
 
 ---
 
@@ -1486,6 +1487,25 @@ echo "=== DHCP leases ==="; cat /tmp/dhcp.leases
 ```
 
 ---
+
+## 29. Activity Capture
+
+Feature: per-device DNS / connection history (`modules/activity`,
+[activity-internals.md](activity-internals.md)).
+
+| Artifact | Purpose | Owner |
+|---|---|---|
+| `/etc/fvpn/dnsmasq_query_log.on` | capture on/off flag (truth) | `DnsmasqInstances` |
+| UCI `dhcp.<gl instance>.logqueries=1`, `.logfacility=/tmp/fvpn_dnslog_<inst>.log` | query logging for jailed GL dnsmasq (main, `wgclientN`) | `DnsmasqInstances` |
+| `log-queries=extra` + `log-facility=…` in `/var/etc/dnsmasq.conf.protonwgN` | query logging for proton-wg dnsmasq | proton-wg facade (`STANDALONE_LOG_SHELL`) |
+| `/tmp/fvpn_dnslog_<instance>.log` | live query logs (directly in /tmp — never a subdir) | dnsmasq, cut by the spool loop |
+| `/etc/init.d/fvpn-activity` (procd, instances `spool`, `conntrack`) | spool loop + `conntrack -E -e NEW,DESTROY -o timestamp,id -b 8388608` | `RouterActivityLogSource` |
+| `/etc/fvpn/activity/activity_spool.sh` | 60s copytruncate → gzip chunk, 50 MB cap | same |
+| `/tmp/fvpn_activity/{spool/*.gz,conn.log,conn.err,seq,drops}` | buffer and state | same |
+
+Disable = logging off first, then service removed, then all files deleted.
+Debug: `ls -l /tmp/fvpn_activity/spool`, `ubus call service list '{"name":"fvpn-activity"}'`,
+`uci show dhcp | grep log`, `tail /tmp/fvpn_dnslog_*.log`.
 
 ## References
 

@@ -72,6 +72,14 @@ Notes:
 - `device_assignments` only contains non-VPN assignments. VPN device→profile lookup goes through `router.get_device_assignments()` which parses `from_mac` lists.
 - Display name precedence for devices: `gl-client.alias` (router-canonical custom label) → DHCP hostname → MAC.
 
+## Local-only history (`backend/data/activity.duckdb`)
+
+Activity history (DNS lookups, connections, presence) lives only on the app
+host. The router is just a bounded buffer (`/tmp/fvpn_activity/spool`,
+deleted chunk by chunk once stored). Not in `profile_store.json`, not in
+the router backup. The capture on/off state is router-canonical: the flag
+`/etc/fvpn/dnsmasq_query_log.on`. See [activity-internals.md](activity-internals.md).
+
 ## Why some things stay local
 
 - **Color, icon, is_guest, server_scope, options**: pure UI/intent metadata, no router-native concept

@@ -44,4 +44,11 @@ POST /api/split-vpns/:id/disconnect    → stop the client and remove its namesp
 GET  /api/split-vpns/:id/log           → client connect log tail
 GET  /api/split-vpns/runtime           → per client type: {barracuda: {installed, files, local_files: {barracuda_archive, qemu}, error?}, netextender: {installed, files, local_files: {netextender, libc6, bsdutils}, error?}}. installed/files = the client files on the router (sha256-checked); local_files = install sources in the local runtime/ folder (barracuda: required, put there by hand; netextender: cache only, missing ones are downloaded on install)
 POST /api/split-vpns/runtime/install   → {type? (barracuda|netextender, default barracuda)} → that type's runtime status. barracuda: no download — verify the local runtime/ files (Barracuda 5.3.10 archive, pinned sha256; qemu-x86_64-flint from tools/qemu/build.sh) and upload them; netextender: download (or reuse cached) SonicWall's public ARM64 NetExtender build + Debian arm64 glibc/bsdutils, verify every archive and extracted file against pinned sha256s, upload; 400 {error} names a missing file, failed download or checksum mismatch
+GET  /api/activity/summary             → ?scope=all|network|group|device&id=&range=1h|6h|24h|7d|30d|90d|365d (or start=&end= ISO) &top= → kpis, series, top_sites(+by bytes), categories, countries, outcomes, egress, top_devices/groups/networks, usage, labels
+GET  /api/activity/dns                 → same scope/range + q= (domain or client IP), outcome=, limit= (≤500), offset= → {total, items, labels}
+GET  /api/activity/connections         → same scope/range + q= (domain or destination IP), limit=, offset= → {total, items, labels}
+GET  /api/activity/domain/:site        → same scope/range → names looked up, devices, server IPs (geo), first/last seen
+GET  /api/activity/status              → capture_enabled, service_running, router buffer (spool files/bytes, live log bytes, dropped chunks), last collect, store stats
+PUT  /api/activity/capture             → {enabled: bool} → install/remove router capture (restarts dnsmasq once; disabling collects first)
+POST /api/activity/collect             → pull buffered chunks now
 ```
