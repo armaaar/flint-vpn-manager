@@ -35,6 +35,9 @@ static/assets/
 *.ovpn
 *.crt
 
+# Local app data (activity DuckDB, GeoIP DBs, cached category lists — never commit)
+backend/data/
+
 # Logs
 logs/
 *.log

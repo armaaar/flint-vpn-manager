@@ -1,0 +1,61 @@
+# Architecture contracts — run with `lint-imports` (PYTHONPATH=backend),
+# enforced by tests/architecture/test_import_contracts.py.
+# See docs/adr/0001-modular-monolith-hexagonal.md and backend/modules/CLAUDE.md.
+[importlinter]
+# Single-file modules (app.py, consts.py, service_registry.py) can't be
+# root packages; app.py/service_registry.py are replaced by bootstrap.py.
+root_packages =
+    shared
+    modules
+    services
+    routes
+    router
+    vpn
+    background
+    persistence
+    proton_vpn
+    mcp_server
+include_external_packages = False
+
+[importlinter:contract:shared-is-a-leaf]
+name = shared kernel imports no module and no legacy package
+type = forbidden
+source_modules =
+    shared
+forbidden_modules =
+    modules
+    services
+    routes
+    router
+    vpn
+    background
+    persistence
+    proton_vpn
+    mcp_server
+
+[importlinter:contract:module-public-api]
+name = outside code reaches a module only through its module.py
+type = forbidden
+source_modules =
+    services
+    routes
+    router
+    vpn
+    background
+    persistence
+    proton_vpn
+forbidden_modules =
+    modules.*.domain
+    modules.*.application
+    modules.*.adapters
+
+[importlinter:contract:mcp-tools-only]
+name = the MCP process only imports modules' MCP tool adapters
+type = forbidden
+source_modules =
+    mcp_server
+forbidden_modules =
+    modules.*.domain
+    modules.*.application
+    modules.*.adapters.outbound
+    modules.*.module

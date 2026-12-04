@@ -6,6 +6,7 @@ python-glinet>=0.2.0
 mcp[cli]>=1.27.0
 httpx>=0.28.0
 pytest>=8.0.0
+import-linter>=2.1  # architecture contracts (.importlinter), run by tests/architecture
 
 # proton-vpn-api-core is NOT installed from PyPI — the PyPI package is a
 # 0.0.1 placeholder. The real v4.x library ships with the official
