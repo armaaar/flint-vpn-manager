@@ -10,7 +10,7 @@ enforced by `.importlinter` (`tests/architecture`).
 | `router/ssh.py` | `RouterSsh` transport: `exec`, `exec_bytes`, `read_file`, `write_file`, `write_bytes` |
 | `router/guard.py` | `CommandGuard` — refuses forbidden commands before they are sent |
 | `router/tools/` | generic CLI wrappers: `Uci`, `Ipset`, `Iptables`/`Ip6tables`, `Iproute`, `ServiceCtl`, `wg_show`, `Files` (hash-checked deploy), `Procd` (fvpn-* services) |
-| `router/coordination/` | one owner per shared router resource: `uci_transaction`/`uci_atomic`, tunnel IDs, `DnsmasqInstances`, `Ipv6Forward` |
+| `router/coordination/` | one owner per shared router resource: `uci_transaction`/`uci_atomic`, tunnel IDs, `DnsmasqInstances`, `Ipv6Forward`, `ChainOrder`, firewall reloads |
 | `module.py` | `Module` protocol + `UnlockContext` |
 | `jobs.py` | `BackgroundJob` (interval daemon thread) |
 
@@ -61,8 +61,15 @@ enforced by `.importlinter` (`tests/architecture`).
   `/etc/init.d/dnsmasq restart` blips DNS for the whole LAN — rate-limited,
   never from a firewall include. Standalone configs pass `dnsmasq --test`
   before a restart.
-- Firewall reloads/includes and chain ordering get coordinators in the
-  Phase 2 hazard fixes (`FirewallReloader`, `FirewallIncludes`).
+- **Chain heads**: our jumps from shared chains (`FORWARD`, mangle
+  `ROUTE_POLICY`, nat `POSTROUTING`) are ordered and de-duplicated by
+  `coordination.chain_order` — `/etc/fvpn/chain_order.sh`, the **last**
+  firewall include, also run via `ChainOrder.apply()` after any runtime
+  `-I <chain> 1`. Adding a new head jump? Add it to `HEADS` in the right
+  place. `Uci.ensure_firewall_include` keeps `fvpn_chain_order` last.
+- **Firewall reloads**: `ServiceCtl.reload("firewall")` is serialised and
+  coalesced (`coordination.firewall_reload`) — prefer it over a raw
+  `/etc/init.d/firewall reload` in an exec string.
 
 ## Router shell rules that bit us (all modules)
 

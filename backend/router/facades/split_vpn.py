@@ -52,6 +52,7 @@ from consts import (
     SPLITVPN_SCRIPT_PATH,
     SPLITVPN_TABLE_BASE,
 )
+from shared.router.coordination.chain_order import ChainOrder
 from shared.router.coordination.uci_lock import uci_atomic
 
 if TYPE_CHECKING:
@@ -846,6 +847,7 @@ class RouterSplitVpn:
         """
         cmds = build_routing_commands(instances)
         self._ssh.exec("; ".join(cmds), timeout=60)
+        ChainOrder(self._ssh, self._uci).apply()
         if instances:
             self._write_firewall_include(cmds)
             self._uci.ensure_firewall_include("fvpn_splitvpn", SPLITVPN_SCRIPT_PATH)

@@ -4,6 +4,7 @@ Delegates to tool-layer objects (Uci, Ipset, ServiceCtl) via explicit
 tool injection.
 """
 
+from shared.router.coordination.chain_order import ChainOrder
 from shared.router.coordination.ipv6_forward import Ipv6Forward
 from shared.router.coordination.uci_lock import uci_atomic
 
@@ -137,6 +138,12 @@ class RouterFirewall:
         ``shared.router.coordination.ipv6_forward``.
         """
         Ipv6Forward(self._ssh, self._uci).ensure_present()
+
+    def ensure_chain_order(self) -> None:
+        """Install the chain-order include (last) and apply it now."""
+        order = ChainOrder(self._ssh, self._uci)
+        order.install()
+        order.apply()
 
     def remove_ipv6_leak_protection(self) -> None:
         """Remove the IPv6 FORWARD block and firewall include."""

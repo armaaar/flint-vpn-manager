@@ -235,3 +235,63 @@ class TestIpv6Forward:
         fw.ensure_present()
         path, body = ssh.write_file.call_args.args
         assert path == "/etc/fvpn/ipv6_forward.sh" and "-j ACCEPT" in body and "-o " not in body
+
+
+class TestChainOrder:
+    def test_script_orders_heads_top_down(self):
+        from shared.router.coordination.chain_order import build_script
+        s = build_script()
+        fwd = [l for l in s.splitlines() if l.startswith("head_jump iptables filter FORWARD")]
+        # inserted bottom-up at position 1 → NOINT ends on top
+        assert fwd == ["head_jump iptables filter FORWARD FVPN_SPLITVPN_FWD",
+                       "head_jump iptables filter FORWARD FVPN_NOINT"]
+        assert "grep -P" not in s and "pgrep" not in s
+
+    def test_install_moves_include_last(self):
+        from shared.router.coordination.chain_order import ChainOrder
+        ssh, uci = MagicMock(), MagicMock()
+        ssh.exec.side_effect = lambda cmd, **kw: (
+            "firewall.fvpn_splitvpn=include" if "=include$" in cmd else "")
+        ChainOrder(ssh, uci).install()
+        uci.reorder.assert_called_once_with("firewall.fvpn_chain_order", 9999)
+
+    def test_new_includes_keep_chain_order_last(self):
+        from shared.router.tools.uci import Uci
+        ssh = MagicMock(); ssh.exec.return_value = ""
+        Uci(ssh).ensure_firewall_include("fvpn_x", "/etc/fvpn/x.sh")
+        cmd = ssh.exec.call_args.args[0]
+        assert "uci reorder firewall.fvpn_chain_order=9999" in cmd
+        assert cmd.index("reorder") < cmd.index("uci commit firewall")
+
+
+class TestFirewallReloadCoalescing:
+    def test_concurrent_requests_share_runs(self):
+        import time as _t
+        from shared.router.coordination.firewall_reload import CoalescingRunner
+        runner = CoalescingRunner()
+        runs = []
+        gate = threading.Event()
+
+        def action():
+            runs.append(_t.monotonic())
+            if len(runs) == 1:
+                gate.wait(1)   # hold the first reload while others queue up
+
+        first = threading.Thread(target=runner.run, args=(action,))
+        first.start()
+        _t.sleep(0.05)
+        others = [threading.Thread(target=runner.run, args=(action,)) for _ in range(5)]
+        for t in others:
+            t.start()
+        _t.sleep(0.05)
+        gate.set()
+        for t in [first, *others]:
+            t.join(2)
+        assert len(runs) == 2   # the running one + one shared by all five waiters
+
+    def test_sequential_requests_each_run(self):
+        from shared.router.coordination.firewall_reload import CoalescingRunner
+        runner, runs = CoalescingRunner(), []
+        runner.run(lambda: runs.append(1))
+        runner.run(lambda: runs.append(2))
+        assert runs == [1, 2]

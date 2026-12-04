@@ -25,6 +25,7 @@ from consts import (
     BYPASS_SCRIPT_PATH,
     BYPASS_TABLE,
 )
+from shared.router.coordination.chain_order import ChainOrder
 from shared.router.coordination.uci_lock import uci_atomic
 
 if TYPE_CHECKING:
@@ -96,6 +97,7 @@ class RouterVpnBypass:
         # Execute immediately
         if cmds:
             self._ssh.exec("; ".join(cmds))
+            ChainOrder(self._ssh, self._uci).apply()
 
         # Write firewall include script for persistence
         self._write_firewall_include(cmds)

@@ -113,6 +113,10 @@ def perform_unlock(master_password: str) -> None:
             router.firewall.ensure_ipv6_leak_protection()
         except Exception as e:
             log.warning(f"IPv6 leak protection setup failed: {e}")
+        try:
+            router.firewall.ensure_chain_order()
+        except Exception as e:
+            log.warning(f"Chain order setup failed: {e}")
         log.info(f"Unlock timing: ipv6={time.time()-t:.2f}s")
 
         # Reconcile router LAN execution layer (UCI ipsets + rules) with the

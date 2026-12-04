@@ -1142,7 +1142,22 @@ uci -q get firewall.fvpn_* >/dev/null 2>&1 || (
 
 ### Mangle chain ordering invariant
 
-Every unlock / bypass apply / proton-wg start re-inserts `FVPN_BYPASS` and `TUNNEL<tid>_ROUTE_POLICY` chains at position 1 of `ROUTE_POLICY`. If you see bypass rules that aren't working, check:
+Our head jumps are owned by `shared.router.coordination.chain_order`
+(`/etc/fvpn/chain_order.sh`, include `fvpn_chain_order`, always the **last**
+firewall include, also run after bypass / split-VPN / proton-wg runtime
+inserts). Contract, top first:
+
+| Chain | Head |
+|---|---|
+| filter `FORWARD` | `FVPN_NOINT`, `FVPN_SPLITVPN_FWD` |
+| mangle `ROUTE_POLICY` (v4) | `FVPN_SPLITVPN`, `FVPN_BYPASS`, then proton-wg `TUNNEL<tid>` chains, then GL's |
+| mangle `ROUTE_POLICY` (v6) | `FVPN_BYPASS` |
+| nat `POSTROUTING` | `FVPN_SPLITVPN_NAT` |
+
+Before this, whichever writer ran last won position 1 and `-C || -I` in one
+include didn't stop another from duplicating a jump (seen live: two
+`FVPN_NOINT` and two `FVPN_SPLITVPN_FWD` in `FORWARD`; proton-wg's runtime
+insert above `FVPN_BYPASS`). If you see bypass rules that aren't working, check:
 ```sh
 iptables -t mangle -L ROUTE_POLICY --line-numbers -n -v | head -10
 ```

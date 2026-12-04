@@ -28,7 +28,15 @@ class ServiceCtl:
         )
 
     def reload(self, name: str, background: bool = False) -> None:
-        """Reload a service."""
+        """Reload a service.
+
+        Foreground firewall reloads are serialised and coalesced
+        (``coordination.firewall_reload``).
+        """
+        if name == "firewall" and not background:
+            from shared.router.coordination.firewall_reload import FIREWALL_RELOADS
+            FIREWALL_RELOADS.run(lambda: self._initd(name, "reload", background))
+            return
         self._initd(name, "reload", background)
 
     def restart(self, name: str, background: bool = False) -> None:

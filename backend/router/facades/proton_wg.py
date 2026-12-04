@@ -27,6 +27,7 @@ from shared.router.coordination.dnsmasq import (
     standalone_running_test,
     standalone_start_shell,
 )
+from shared.router.coordination.chain_order import ChainOrder
 from shared.router.coordination.ipv6_forward import Ipv6Forward
 from shared.router.coordination.uci_lock import uci_atomic, uci_transaction
 
@@ -1036,6 +1037,8 @@ class RouterProtonWG:
 
         # Rebuild IPv6 mangle rules for all tunnel types (proton-wg + vpn-client)
         self._rebuild_ipv6_mangle_rules()
+        # Our runtime ``-I ROUTE_POLICY 1`` just went above FVPN_BYPASS/SPLITVPN.
+        ChainOrder(self._ssh, self._uci).apply()
 
     def _rebuild_ipv6_mangle_rules(self) -> None:
         """Rebuild ip6tables mangle MARK + IPv6 routing for ALL active tunnels.

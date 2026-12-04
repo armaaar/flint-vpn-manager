@@ -19,6 +19,9 @@ if TYPE_CHECKING:
 # other; the file is removed after the batch.
 _BATCH_TMP_PREFIX = "/tmp/fvpn_uci_batch"
 
+# Firewall include that must run after all others (chain_order.INCLUDE).
+_LAST_INCLUDE = "fvpn_chain_order"
+
 
 def _batch_tmp() -> str:
     return f"{_BATCH_TMP_PREFIX}.{uuid.uuid4().hex[:12]}.txt"
@@ -147,6 +150,10 @@ class Uci:
             f"uci set firewall.{name}.type='script' && "
             f"uci set firewall.{name}.path='{script_path}' && "
             f"uci set firewall.{name}.reload='{reload}' && "
+            # A new include must still run before the chain-order include
+            # (shared.router.coordination.chain_order) — keep that one last.
+            f"{{ uci -q get firewall.{_LAST_INCLUDE} >/dev/null && "
+            f"uci reorder firewall.{_LAST_INCLUDE}=9999 || true; }} && "
             f"uci commit firewall)"
         )
 
