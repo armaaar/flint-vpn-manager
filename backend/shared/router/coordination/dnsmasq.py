@@ -71,6 +71,37 @@ STANDALONE_LOG_SHELL = (
 )
 
 
+def standalone_pids_shell(conf_path: str) -> str:
+    """Shell printing the PIDs of the standalone dnsmasq started with *conf_path*.
+
+    Exact ``/proc/<pid>/cmdline`` match (NUL→space). Never ``pgrep -f``: the
+    ``sh -c`` running the command has the conf path in its own cmdline, so a
+    pattern match finds (and kills) the shell itself — and a
+    ``pgrep -f … || dnsmasq -C …`` start never starts anything.
+    """
+    want = f"{DNSMASQ_BIN} -C {conf_path} "
+    return (
+        "for p in /proc/[0-9]*; do "
+        f"[ \"$(tr '\\0' ' ' < $p/cmdline 2>/dev/null)\" = {shlex.quote(want)} ] "
+        "&& echo ${p#/proc/}; done"
+    )
+
+
+def standalone_running_test(conf_path: str) -> str:
+    """Shell condition: is the standalone dnsmasq for *conf_path* running?"""
+    return f'[ -n "$({standalone_pids_shell(conf_path)})" ]'
+
+
+def standalone_kill_shell(conf_path: str) -> str:
+    """Shell killing the standalone dnsmasq for *conf_path* (no-op if absent)."""
+    return f"for pid in $({standalone_pids_shell(conf_path)}); do kill $pid 2>/dev/null; done"
+
+
+def standalone_start_shell(conf_path: str) -> str:
+    """Shell starting the standalone dnsmasq for *conf_path* unless it runs."""
+    return f"{standalone_running_test(conf_path)} || {DNSMASQ_BIN} -C {shlex.quote(conf_path)}"
+
+
 @dataclass(frozen=True)
 class DnsmasqInstance:
     name: str            # cfg01411c / wgclient1 / protonwg0
@@ -212,17 +243,41 @@ class DnsmasqInstances:
         test = self._ssh.exec(f"{DNSMASQ_BIN} --test -C {conf} 2>&1 || true")
         if "syntax check OK" not in test:
             raise RuntimeError(f"dnsmasq config for {inst.name} failed --test: {test}")
-        # Exact cmdline match (NUL→space) so the shell running this command,
-        # whose own cmdline contains the conf path, never matches itself.
-        want = f"{DNSMASQ_BIN} -C {inst.conf_path} "
         self._ssh.exec(
-            "for p in /proc/[0-9]*; do "
-            f"[ \"$(tr '\\0' ' ' < $p/cmdline 2>/dev/null)\" = {shlex.quote(want)} ] "
-            "&& kill ${p#/proc/} 2>/dev/null; "
-            "done; sleep 1; "
-            f"{DNSMASQ_BIN} -C {conf}"
+            f"{standalone_kill_shell(inst.conf_path)}; sleep 1; {DNSMASQ_BIN} -C {conf}"
         )
         return True
+
+    def restart_for_ifaces(self, ifaces: set[str], force: bool = False) -> None:
+        """Restart the instances serving *ifaces* (``main``, ``wgclientN``,
+        ``protonwgN``) so they re-read their conf-dir.
+
+        GL instances are jailed procd services: they are restarted through
+        ``/etc/init.d/dnsmasq`` (once for all), never killed and re-spawned by
+        hand outside the jail. ``force`` skips the rate limit — for explicit
+        config changes that must take effect (a removed ``addn-hosts`` is
+        only unloaded by a restart).
+        """
+        if not ifaces:
+            return
+        by_name = {i.name: i for i in self.list()}
+        gl_needed = False
+        for iface in sorted(ifaces):
+            inst = by_name.get(iface)
+            if inst is not None and inst.standalone:
+                if force:
+                    self._forget(inst.name)
+                self.restart_standalone(inst)
+            elif iface == "main" or inst is not None:
+                gl_needed = True
+        if gl_needed:
+            if force:
+                self._forget("gl")
+            self.restart_gl()
+
+    def _forget(self, key: str) -> None:
+        with self._restart_lock:
+            self._last_restart.pop(key, None)
 
     @classmethod
     def _reset_rate_limit(cls) -> None:

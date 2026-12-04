@@ -171,26 +171,46 @@ def adblock_v6(uci, ipset, iptables, service_ctl, ssh, ip6tables):
 
 
 class TestRestartDnsmasq:
-    """Test _restart_dnsmasq() — kills and restarts dnsmasq for given interfaces."""
+    """_restart_dnsmasq() goes through DnsmasqInstances: GL instances via their
+    init script (jailed procd services), standalone ones by exact cmdline."""
 
-    def test_restarts_main_dnsmasq(self, adblock, ssh):
+    @pytest.fixture(autouse=True)
+    def _instances(self, ssh):
+        from shared.router.coordination.dnsmasq import DnsmasqInstances
+        DnsmasqInstances._reset_rate_limit()
+
+        def exec_(cmd, **kw):
+            if cmd.startswith("ls /var/etc/dnsmasq.conf."):
+                return ("/var/etc/dnsmasq.conf.cfg01411c\n/var/etc/dnsmasq.conf.wgclient1\n"
+                        "/var/etc/dnsmasq.conf.protonwg0\n")
+            if "--test" in cmd:
+                return "dnsmasq: syntax check OK."
+            return ""
+        ssh.exec.side_effect = exec_
+        yield
+        DnsmasqInstances._reset_rate_limit()
+
+    def _calls(self, ssh):
+        return [c.args[0] for c in ssh.exec.call_args_list]
+
+    def test_gl_instances_use_init_script(self, adblock, ssh):
+        adblock._restart_dnsmasq({"main", "wgclient1"})
+        calls = self._calls(ssh)
+        assert sum("/etc/init.d/dnsmasq restart" in c for c in calls) == 1
+        assert not any("pgrep" in c or "cfg01411c" in c and "kill" in c for c in calls)
+
+    def test_standalone_restarted_by_exact_cmdline(self, adblock, ssh):
+        adblock._restart_dnsmasq({"protonwg0"})
+        calls = self._calls(ssh)
+        kill = next(c for c in calls if "kill" in c)
+        assert "/proc/[0-9]*" in kill and "pgrep" not in kill
+        assert "'/usr/sbin/dnsmasq -C /var/etc/dnsmasq.conf.protonwg0 '" in kill
+        assert not any("/etc/init.d/dnsmasq restart" in c for c in calls)
+
+    def test_not_rate_limited(self, adblock, ssh):
         adblock._restart_dnsmasq({"main"})
-        exec_calls = [str(c) for c in ssh.exec.call_args_list]
-        # main dnsmasq uses dnsmasq.conf.cfg01411c
-        assert any("dnsmasq.conf.cfg01411c" in c for c in exec_calls)
-        assert any("pgrep" in c and "kill" in c for c in exec_calls)
-
-    def test_restarts_tunnel_dnsmasq(self, adblock, ssh):
-        adblock._restart_dnsmasq({"wgclient1"})
-        exec_calls = [str(c) for c in ssh.exec.call_args_list]
-        # Tunnel dnsmasq uses dnsmasq.conf.wgclient1
-        assert any("dnsmasq.conf.wgclient1" in c for c in exec_calls)
-
-    def test_restarts_multiple(self, adblock, ssh):
-        adblock._restart_dnsmasq({"main", "wgclient2"})
-        exec_calls = [str(c) for c in ssh.exec.call_args_list]
-        assert any("cfg01411c" in c for c in exec_calls)
-        assert any("wgclient2" in c for c in exec_calls)
+        adblock._restart_dnsmasq({"main"})
+        assert sum("/etc/init.d/dnsmasq restart" in c for c in self._calls(ssh)) == 2
 
     def test_empty_set_does_nothing(self, adblock, ssh):
         adblock._restart_dnsmasq(set())

@@ -22,7 +22,10 @@ from router.tools.uci import Uci
 from shared.router.coordination.dnsmasq import (
     QUERY_LOG_FLAG,
     STANDALONE_LOG_SHELL,
+    standalone_kill_shell,
     standalone_log_lines,
+    standalone_running_test,
+    standalone_start_shell,
 )
 from shared.router.coordination.uci_lock import uci_atomic, uci_transaction
 
@@ -775,26 +778,29 @@ class RouterProtonWG:
         self._ssh.write_file(conf_path, dnsmasq_conf)
 
         # 3. Start dnsmasq process
-        self._ssh.exec(
-            f"pgrep -f 'dnsmasq.*{conf_path}' >/dev/null 2>&1 || "
-            f"/usr/sbin/dnsmasq -C {conf_path}"
-        )
+        self._ssh.exec(standalone_start_shell(conf_path))
 
         # 4. CT zone + DNS REDIRECT rules
         for cmd in self._dns_iptables_cmds(mark, port, zone):
             self._ssh.exec(cmd)
 
     def _stop_proton_wg_dnsmasq(self, iface: str, mark: str) -> None:
-        """Tear down the per-tunnel dnsmasq and associated iptables rules."""
+        """Tear down the per-tunnel dnsmasq and associated iptables rules.
+
+        Removes only proton-wg's own files. The conf-dir
+        ``/tmp/dnsmasq.d.<iface>`` also holds snippets owned by adblock and
+        split VPN; wiping it on every stop/reconnect lost their config until
+        their next sync. It is removed when the tunnel is deleted
+        (``delete_proton_wg_config``).
+        """
         port = self._dns_port(mark)
         zone = self._ct_zone(mark)
         conf_path = f"/var/etc/dnsmasq.conf.{iface}"
-        conf_dir = f"/tmp/dnsmasq.d.{iface}"
         resolv_file = f"/tmp/resolv.conf.d/resolv.conf.{iface}"
 
         # Single batched cleanup: kill dnsmasq, remove iptables rules, delete files
         self._ssh.exec(
-            f"pgrep -f 'dnsmasq.*{conf_path}' | xargs kill 2>/dev/null; "
+            f"{standalone_kill_shell(conf_path)}; "
             f"iptables -t raw -D pre_dns_deal_conn_zone "
             f"-p udp ! -i lo -m mark --mark {mark}/0xf000 "
             f"-m addrtype --dst-type LOCAL -j CT --zone {zone} 2>/dev/null; "
@@ -805,7 +811,7 @@ class RouterProtonWG:
             f"-p udp -m mark --mark {mark}/0xf000 "
             f"-m addrtype --dst-type LOCAL "
             f"--dport 53 -j REDIRECT --to-ports {port} 2>/dev/null; "
-            f"rm -rf {conf_dir} {resolv_file} {conf_path}; true"
+            f"rm -f {resolv_file} {conf_path}; true"
         )
 
     def ensure_router_sysctl(self) -> None:
@@ -963,7 +969,7 @@ class RouterProtonWG:
             conf_path = f"/var/etc/dnsmasq.conf.{iface}"
             dns_cmds.append(
                 f"if [ -f {conf_path} ] && "
-                f"! pgrep -f 'dnsmasq.*{conf_path}' >/dev/null 2>&1; then "
+                f"! {standalone_running_test(conf_path)}; then "
                 f"/usr/sbin/dnsmasq -C {conf_path} 2>/dev/null || true; "
                 f"fi"
             )
@@ -1148,9 +1154,11 @@ class RouterProtonWG:
     def delete_proton_wg_config(self, iface: str, tunnel_id: int) -> None:
         """Delete proton-wg config files, ipset, GL 4.11 marker; rebuild mangle rules."""
         ipset_name = f"{PWG_IPSET_PREFIX}{tunnel_id}"
+        # The tunnel is gone: its conf-dir snippets (adblock, split VPN) would
+        # leak into the next tunnel that reuses this interface name.
         self._ssh.exec(
             f"rm -f {PROTON_WG_DIR}/{iface}.conf {PROTON_WG_DIR}/{iface}.env "
-            f"{PROTON_WG_DIR}/{iface}.macs"
+            f"{PROTON_WG_DIR}/{iface}.macs; rm -rf /tmp/dnsmasq.d.{iface}"
         )
         self._ipset.destroy(ipset_name)
         self.remove_gl_vpn_instance_marker(iface)

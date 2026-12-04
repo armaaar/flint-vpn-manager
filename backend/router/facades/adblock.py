@@ -21,6 +21,7 @@ The raw ``ssh`` handle is kept for file operations and process signaling.
 import logging
 
 from consts import ADBLOCK_HOSTS_PATH, ADBLOCK_RULES_SCRIPT
+from shared.router.coordination.dnsmasq import DnsmasqInstances
 from shared.router.coordination.uci_lock import uci_atomic
 
 log = logging.getLogger("flintvpn")
@@ -188,21 +189,11 @@ class RouterAdblock:
         Needed when removing addn-hosts snippets: SIGHUP won't unload
         an addn-hosts directive that was loaded from a conf-dir file
         that has since been deleted.  A full restart forces dnsmasq to
-        re-read its conf-dir, picking up the removal.
+        re-read its conf-dir, picking up the removal. GL instances go
+        through their init script (they are jailed procd services);
+        standalone proton-wg ones are matched by exact cmdline.
         """
-        if not ifaces:
-            return
-        cmds = []
-        for iface in ifaces:
-            conf = ("dnsmasq.conf.cfg01411c" if iface == "main"
-                    else f"dnsmasq.conf.{iface}")
-            cmds.append(
-                f"pgrep -f 'dnsmasq.*{conf}' | xargs kill 2>/dev/null; "
-                f"sleep 0.5; "
-                f"pgrep -f 'dnsmasq.*{conf}' || "
-                f"/usr/sbin/dnsmasq -C /var/etc/{conf} 2>/dev/null"
-            )
-        self._ssh.exec("; ".join(cmds) + "; true")
+        DnsmasqInstances(self._ssh, self._uci).restart_for_ifaces(set(ifaces), force=True)
 
     def _write_firewall_include(self, ifaces: set) -> None:
         """Write firewall include script for reboot/reload persistence."""

@@ -121,3 +121,19 @@ It looks wrong (a disabled network interface with no device), but that's on purp
 ## Device registration names
 
 Proton cert registrations use `"FlintVPN-{profile_name}"` as the device name (see `_register_persistent_cert`; a name already starting with `FlintVPN` is passed through unprefixed). Since persistent certs cannot be deleted via the VPN API (requires `password` scope, returns 403 with VPN token), meaningful names matter. Cleanup is only possible through the Proton web dashboard at account.protonvpn.com → Downloads → WireGuard configurations.
+
+
+## Per-tunnel dnsmasq process handling
+
+- The standalone `dnsmasq -C /var/etc/dnsmasq.conf.protonwgN` is found by an
+  **exact** `/proc/<pid>/cmdline` match (`shared.router.coordination.dnsmasq.
+  standalone_*_shell`). The old `pgrep -f 'dnsmasq.*<conf>' || dnsmasq -C …`
+  matched the `sh -c` running it (its cmdline contains the pattern), so the
+  start never started anything and the kill could kill its own shell.
+- Stopping a tunnel removes only proton-wg's own files (`/var/etc/dnsmasq.conf.<iface>`,
+  resolv file). `/tmp/dnsmasq.d.<iface>` also holds adblock and split-VPN
+  snippets and must survive a reconnect; it is removed when the tunnel is
+  deleted, so a later tunnel reusing the name starts clean.
+- Adblock restarts GL instances through `/etc/init.d/dnsmasq` (they're jailed
+  procd services — never kill + re-spawn them by hand) and standalone ones
+  by exact cmdline, via `DnsmasqInstances.restart_for_ifaces`.

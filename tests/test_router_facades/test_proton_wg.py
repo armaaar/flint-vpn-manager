@@ -467,8 +467,10 @@ class TestStopProtonWgDnsmasq:
 
         exec_calls = [str(c) for c in ssh.exec.call_args_list]
 
-        # Should kill dnsmasq process
-        assert any("pgrep" in c and "kill" in c and "protonwg0" in c for c in exec_calls)
+        # Kills dnsmasq by exact cmdline — never pgrep -f (matches its own shell)
+        raw = [c.args[0] for c in ssh.exec.call_args_list]
+        assert any("kill" in c and "dnsmasq.conf.protonwg0 '" in c for c in raw)
+        assert not any("pgrep" in c for c in exec_calls)
 
         # Should remove CT zone rules
         assert any("-D pre_dns_deal_conn_zone" in c for c in exec_calls)
@@ -477,8 +479,20 @@ class TestStopProtonWgDnsmasq:
         # Should remove DNS REDIRECT
         assert any("-D policy_redirect" in c and "REDIRECT" in c for c in exec_calls)
 
-        # Should clean up files
-        assert any("rm -rf" in c and "dnsmasq.d.protonwg0" in c for c in exec_calls)
+        # Removes its own files but keeps the conf-dir (adblock / split VPN
+        # snippets live there and must survive a reconnect)
+        assert any("rm -f" in c and "/var/etc/dnsmasq.conf.protonwg0" in c for c in exec_calls)
+        assert not any("dnsmasq.d.protonwg0" in c for c in exec_calls)
+
+    def test_delete_config_removes_conf_dir(self, pwg, ssh):
+        ssh.exec.return_value = ""
+        pwg.delete_proton_wg_config("protonwg0", 300)
+        assert any("rm -rf /tmp/dnsmasq.d.protonwg0" in str(c) for c in ssh.exec.call_args_list)
+
+    def test_start_does_not_self_match(self, pwg, ssh):
+        from shared.router.coordination.dnsmasq import standalone_start_shell
+        cmd = standalone_start_shell("/var/etc/dnsmasq.conf.protonwg0")
+        assert "pgrep" not in cmd and cmd.endswith("|| /usr/sbin/dnsmasq -C /var/etc/dnsmasq.conf.protonwg0")
 
 
 class TestEnsureProtonWgInitdIPv6:
