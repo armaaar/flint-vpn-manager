@@ -12,7 +12,7 @@ import logging
 import time
 import threading
 
-import persistence.profile_store as ps
+import shared.persistence.profile_store as ps
 from consts import (
     PROFILE_TYPE_VPN,
     PROTO_OPENVPN,

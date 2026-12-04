@@ -6,7 +6,7 @@ module invalidates its cache on ``AssignmentChanged``.
 
 import logging
 
-import persistence.profile_store as ps
+import shared.persistence.profile_store as ps
 from consts import (
     PROFILE_TYPE_VPN,
     PROTO_WIREGUARD,

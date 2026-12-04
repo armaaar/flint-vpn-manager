@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-import persistence.secrets_manager as sm
+import shared.persistence.secrets_manager as sm
 
 
 class TestIsSetup:

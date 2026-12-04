@@ -5,7 +5,7 @@ Listing, labels and reserved IPs live in ``modules/devices``.
 
 from flask import Blueprint, request, jsonify
 
-import persistence.profile_store as ps
+import shared.persistence.profile_store as ps
 from services.vpn_service import NotFoundError
 from routes._helpers import require_unlocked, get_service
 from shared.events import AssignmentChanged, bus

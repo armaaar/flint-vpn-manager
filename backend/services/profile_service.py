@@ -12,7 +12,7 @@ tunnel control, device management, and sync orchestration.
 import logging
 import threading
 
-import persistence.profile_store as ps
+import shared.persistence.profile_store as ps
 from consts import (
     PROFILE_TYPE_VPN,
     PROFILE_TYPE_NO_VPN,

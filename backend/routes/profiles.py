@@ -5,7 +5,7 @@ import time
 from shared.events import GroupDeleted, bus
 from flask import Blueprint, request, jsonify
 
-import persistence.secrets_manager as sm
+import shared.persistence.secrets_manager as sm
 from services.vpn_service import (
     NotFoundError, ConflictError, LimitExceededError, NotLoggedInError,
 )

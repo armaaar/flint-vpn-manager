@@ -123,14 +123,14 @@ def _clear_profile_store_callback():
     stale mock router is used by a subsequent test's ps.save() call.
     """
     yield
-    import persistence.profile_store as ps
+    import shared.persistence.profile_store as ps
     ps.register_save_callback(None)
 
 
 @pytest.fixture
 def tmp_data_dir(tmp_path):
     """Provide a temporary directory and patch secrets_manager to use it."""
-    import persistence.secrets_manager as secrets_manager
+    import shared.persistence.secrets_manager as secrets_manager
 
     orig_data_dir = secrets_manager.DATA_DIR
     orig_secrets = secrets_manager.SECRETS_FILE

@@ -10,7 +10,7 @@ concerns: this module has no mutation side-effects.
 
 import logging
 
-import persistence.profile_store as ps
+import shared.persistence.profile_store as ps
 from consts import (
     HEALTH_RED,
     PROFILE_TYPE_VPN,

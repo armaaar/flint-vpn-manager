@@ -44,7 +44,7 @@ class ServiceRegistry:
     def get_router(self) -> RouterAPI:
         """Lazy-init RouterAPI from config."""
         if self.router is None:
-            import persistence.secrets_manager as sm
+            import shared.persistence.secrets_manager as sm
             config = sm.get_config()
             self.router = RouterAPI(
                 host=config.get("router_ip", "192.168.8.1"),

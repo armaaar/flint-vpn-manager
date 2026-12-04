@@ -3,7 +3,7 @@
 
 from flask import Blueprint, request, jsonify
 
-import persistence.secrets_manager as sm
+import shared.persistence.secrets_manager as sm
 from service_registry import registry as _registry
 from routes._helpers import require_unlocked, get_service, get_proton, get_router, log
 

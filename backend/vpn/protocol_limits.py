@@ -5,7 +5,7 @@ create_profile, change_type, change_protocol, and _smart_has_slot in
 vpn_service.py.
 """
 
-import persistence.profile_store as ps
+import shared.persistence.profile_store as ps
 from consts import (
     PROFILE_TYPE_VPN,
     PROTO_OPENVPN,

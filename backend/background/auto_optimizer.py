@@ -15,8 +15,8 @@ import time
 from datetime import datetime, timedelta
 from typing import Callable, Dict, Optional
 
-import persistence.profile_store as ps
-import persistence.secrets_manager as sm
+import shared.persistence.profile_store as ps
+import shared.persistence.secrets_manager as sm
 from consts import HEALTH_AMBER, HEALTH_GREEN, PROFILE_TYPE_VPN
 from proton_vpn.server_optimizer import find_better_server, filter_servers_by_scope
 

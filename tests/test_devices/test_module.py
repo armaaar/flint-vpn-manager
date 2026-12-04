@@ -51,7 +51,7 @@ def test_lan_networks_peer():
 def test_legacy_assignments_bridge():
     reg = MagicMock()
     reg.get_service.return_value._resolve_device_assignments.return_value = {"m": "g"}
-    with patch("persistence.profile_store.load", return_value={"profiles": []}):
+    with patch("shared.persistence.profile_store.load", return_value={"profiles": []}):
         assert LegacyAssignments(reg)() == {"m": "g"}
 
 

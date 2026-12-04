@@ -8,7 +8,7 @@ the collision until the next app start).
 
 import logging
 
-import persistence.profile_store as ps
+import shared.persistence.profile_store as ps
 from router.tunnel_id_alloc import next_tunnel_id
 
 log = logging.getLogger("flintvpn")

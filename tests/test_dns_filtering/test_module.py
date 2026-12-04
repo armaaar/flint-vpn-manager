@@ -48,7 +48,7 @@ def test_vpn_service_sync_publishes_group_changed(monkeypatch):
 
 def test_filter_targets_bridge(monkeypatch):
     from modules.dns_filtering.adapters.outbound import legacy_bridges
-    import persistence.profile_store as ps
+    import shared.persistence.profile_store as ps
     monkeypatch.setattr(ps, "load", lambda: {"profiles": [
         {"id": "a", "adblock": True, "type": "vpn", "router_info": {"vpn_protocol": "wireguard", "rule_name": "fvpn_rule_1"}},
         {"id": "b", "adblock": True, "type": "vpn", "router_info": {"vpn_protocol": "wireguard-tcp", "tunnel_name": "protonwg0"}},

@@ -6,8 +6,8 @@ import time
 
 from flask import Blueprint, request, jsonify
 
-import persistence.secrets_manager as sm
-import persistence.profile_store as ps
+import shared.persistence.secrets_manager as sm
+import shared.persistence.profile_store as ps
 from service_registry import registry as _registry
 from services.vpn_service import VPNService
 from services.backup_service import backup_local_state_to_router, check_and_auto_restore
@@ -184,7 +184,7 @@ def api_unlock():
 def auto_unlock_from_sops() -> bool:
     """Unlock at startup with the master password from the SOPS secrets file
     (``flint.master_password``). Returns True if it unlocked."""
-    import persistence.sops_store as sops
+    import shared.persistence.sops_store as sops
     if not sm.is_setup() or _registry.session_unlocked:
         return False
     try:

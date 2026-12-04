@@ -17,7 +17,7 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
-import persistence.profile_store as ps
+import shared.persistence.profile_store as ps
 
 log = logging.getLogger("flintvpn")
 

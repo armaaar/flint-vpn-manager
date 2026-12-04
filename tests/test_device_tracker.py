@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import persistence.profile_store as ps
+import shared.persistence.profile_store as ps
 from background.device_tracker import DeviceTracker
 
 

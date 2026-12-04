@@ -1,8 +1,8 @@
 """Temporary bridges into not-yet-migrated legacy code.
 
-- ``config_store`` → ``persistence.secrets_manager.config_store`` (config.json)
-- ``SecretsVault`` → ``persistence.secrets_manager`` unlock/update (secrets.enc)
-- ``sops_credentials`` → ``persistence.sops_store.split_vpn_credentials``
+- ``config_store`` → ``shared.persistence.secrets_manager.config_store`` (config.json)
+- ``SecretsVault`` → ``shared.persistence.secrets_manager`` unlock/update (secrets.enc)
+- ``sops_credentials`` → ``shared.persistence.sops_store.split_vpn_credentials``
 - ``LegacyGroupDirectory`` → profile store + ``services.group_ipsets`` lookups
   (vpn_routing / devices public APIs when they migrate)
 """
@@ -11,22 +11,22 @@ from __future__ import annotations
 
 
 def config_store():
-    import persistence.secrets_manager as sm
+    import shared.persistence.secrets_manager as sm
     return sm.config_store()
 
 
 class SecretsVault:
     def unlock(self, master_password: str) -> dict:
-        import persistence.secrets_manager as sm
+        import shared.persistence.secrets_manager as sm
         return sm.unlock(master_password)
 
     def update(self, master_password: str, **fields) -> None:
-        import persistence.secrets_manager as sm
+        import shared.persistence.secrets_manager as sm
         sm.update(master_password, **fields)
 
 
 def sops_credentials(ref: str) -> dict:
-    import persistence.sops_store as sops
+    import shared.persistence.sops_store as sops
     try:
         return sops.split_vpn_credentials(ref)
     except sops.SopsError as e:
@@ -38,7 +38,7 @@ class LegacyGroupDirectory:
         self._router = router
 
     def groups(self) -> dict[str, dict]:
-        import persistence.profile_store as ps
+        import shared.persistence.profile_store as ps
         return {p["id"]: p for p in ps.load().get("profiles", [])}
 
     def ipsets(self) -> dict[str, str]:

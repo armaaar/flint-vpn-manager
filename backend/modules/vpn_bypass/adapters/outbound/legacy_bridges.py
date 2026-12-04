@@ -1,6 +1,6 @@
 """Temporary bridges into not-yet-migrated legacy code.
 
-- ``config_store`` → ``persistence.secrets_manager.config_store`` (config.json)
+- ``config_store`` → ``shared.persistence.secrets_manager.config_store`` (config.json)
 - ``group_ipsets`` → ``services.group_ipsets`` (group → MAC ipset; moves to the
   vpn_routing module's public API when it migrates)
 """
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 
 def config_store():
-    import persistence.secrets_manager as sm
+    import shared.persistence.secrets_manager as sm
     return sm.config_store()
 
 

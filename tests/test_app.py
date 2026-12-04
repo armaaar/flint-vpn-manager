@@ -8,8 +8,8 @@ import json
 import pytest
 from unittest.mock import MagicMock, patch
 
-import persistence.profile_store as ps
-import persistence.secrets_manager as sm
+import shared.persistence.profile_store as ps
+import shared.persistence.secrets_manager as sm
 from services.vpn_service import (
     check_and_auto_restore, ROUTER_BACKUP_PATH,
     backup_local_state_to_router,
@@ -358,7 +358,7 @@ class TestConnectDisconnect:
 
     def test_create_vpn_profile_no_status_field_in_store(self, unlocked_client):
         """Stage 2: create_profile no longer initializes status='disconnected'."""
-        from persistence.profile_store import create_profile
+        from shared.persistence.profile_store import create_profile
         p = create_profile(
             name="Fresh",
             profile_type="vpn",
@@ -390,7 +390,7 @@ class TestKillSwitchLive:
 
     def test_create_vpn_profile_no_kill_switch_field_in_store(self, unlocked_client):
         """create_profile no longer stores kill_switch in profile_store."""
-        from persistence.profile_store import create_profile
+        from shared.persistence.profile_store import create_profile
         p = create_profile(
             name="Fresh",
             profile_type="vpn",
@@ -800,7 +800,7 @@ class TestServerResolutionLive:
         assert vpn["server"]["load"] == 50
 
     def test_create_vpn_profile_stores_server_id_and_minimal_cache(self, tmp_data):
-        from persistence.profile_store import create_profile
+        from shared.persistence.profile_store import create_profile
         full_server = {
             "id": "srv-xyz",
             "name": "DE#123",
@@ -1061,7 +1061,7 @@ class TestOpenVPNProfileEndpoints:
         c, app_mod = unlocked_client
         # Create a no_vpn profile (we can't create real OVPN without ProtonVPN)
         # Just test that delete handles router_info with vpn_protocol=openvpn
-        import persistence.profile_store as pstore
+        import shared.persistence.profile_store as pstore
         p = pstore.create_profile("OVPN Test", "vpn", router_info={
             "vpn_protocol": "openvpn",
             "client_uci_id": "28216_9999",

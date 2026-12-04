@@ -13,5 +13,5 @@ class LegacyAssignments:
         self._registry = registry
 
     def __call__(self) -> dict[str, str]:
-        import persistence.profile_store as ps
+        import shared.persistence.profile_store as ps
         return self._registry.get_service()._resolve_device_assignments(ps.load())

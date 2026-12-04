@@ -5,7 +5,7 @@ import time
 
 from flask import Blueprint, Response
 
-import persistence.profile_store as ps
+import shared.persistence.profile_store as ps
 from consts import PROFILE_TYPE_VPN
 from service_registry import registry as _registry
 from background.device_tracker import get_tracker

@@ -16,7 +16,7 @@ def build_group_ipset_map(router) -> dict[str, str]:
     Proton-wg tunnels have tunnel_id in local store. Kernel WG/OVPN
     tunnels need a UCI query — batched into a single SSH call.
     """
-    import persistence.profile_store as ps
+    import shared.persistence.profile_store as ps
 
     result: dict[str, str] = {}
     store = ps.load()
@@ -62,7 +62,7 @@ def build_dnsmasq_iface_map(router) -> dict[str, str]:
     for no-VPN groups, the tunnel interface for VPN groups (proton-wg run
     their own standalone instance; kernel WG/OVPN the one GL starts for the
     route_policy ``via`` interface). One SSH call."""
-    import persistence.profile_store as ps
+    import shared.persistence.profile_store as ps
 
     profiles = ps.load().get("profiles", [])
     try:
@@ -89,7 +89,7 @@ def build_dnsmasq_iface_map(router) -> dict[str, str]:
 def resolve_group_members(router) -> dict[str, str]:
     """mac → profile_id for every assigned device (kernel WG/OVPN members
     from route_policy ``from_mac``, which survives a disconnect)."""
-    import persistence.profile_store as ps
+    import shared.persistence.profile_store as ps
     from router.ipset_ops import IpsetOps
     from services.device_service import DeviceService
     return DeviceService(router, IpsetOps(router)).resolve_assignments(ps.load())

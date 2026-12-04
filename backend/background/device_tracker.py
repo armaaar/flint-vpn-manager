@@ -16,7 +16,7 @@ import threading
 import time
 from typing import Optional
 
-import persistence.profile_store as profile_store
+import shared.persistence.profile_store as profile_store
 from consts import (
     PROFILE_TYPE_NO_INTERNET,
     PROFILE_TYPE_NO_VPN,

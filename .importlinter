@@ -12,7 +12,6 @@ root_packages =
     router
     vpn
     background
-    persistence
     proton_vpn
     mcp_server
 include_external_packages = False
@@ -29,7 +28,6 @@ forbidden_modules =
     router
     vpn
     background
-    persistence
     proton_vpn
     mcp_server
 
@@ -44,7 +42,6 @@ source_modules =
     router
     vpn
     background
-    persistence
     proton_vpn
 forbidden_modules =
     modules.*.domain
@@ -86,10 +83,10 @@ source_modules =
 forbidden_modules =
     shared.router
     shared.jobs
+    shared.persistence
     services
     routes
     router
     vpn
     background
-    persistence
     proton_vpn

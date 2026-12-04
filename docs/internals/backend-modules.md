@@ -128,10 +128,10 @@ Strategy pattern for tunnel create/delete/connect/disconnect/switch across the t
 
 ## `persistence/` — Local Storage
 
-### `persistence/profile_store.py` — Local JSON persistence
+### `shared/persistence/profile_store.py` — Local JSON persistence
 Atomic JSON read/write for the slim local store (UI metadata + non-VPN assignments). WireGuard VPN profiles additionally store `wg_key` and `cert_expiry`.
 
-### `persistence/secrets_manager.py` — Encrypted credentials
+### `shared/persistence/secrets_manager.py` — Encrypted credentials
 Fernet (AES-128-CBC + HMAC-SHA256) with PBKDF2 key derivation. Stores ProtonVPN and router credentials in `secrets.enc`.
 
 ---

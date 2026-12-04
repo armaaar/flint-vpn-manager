@@ -11,7 +11,7 @@ single entry point. No Flask dependency.
 import logging
 import threading
 
-import persistence.profile_store as ps
+import shared.persistence.profile_store as ps
 import router.noint_sync as noint_sync
 from consts import (
     HEALTH_RED,

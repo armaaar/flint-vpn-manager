@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from shared.persistence.config_store import ConfigStore
 
-DATA_DIR = Path(__file__).parent.parent
+DATA_DIR = Path(__file__).resolve().parents[2]   # backend/
 SECRETS_FILE = DATA_DIR / "secrets.enc"
 CONFIG_FILE = DATA_DIR / "config.json"
 

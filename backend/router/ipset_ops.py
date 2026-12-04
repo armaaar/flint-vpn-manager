@@ -10,7 +10,7 @@ Delegates to ``router.ipset_tool`` (tool layer) for ipset commands and
 
 import logging
 
-import persistence.profile_store as ps
+import shared.persistence.profile_store as ps
 
 log = logging.getLogger("flintvpn")
 

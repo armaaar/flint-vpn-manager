@@ -28,7 +28,7 @@ import threading
 import time
 from pathlib import Path
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_FILE = "secrets/flint.enc.yaml"
 _CACHE_TTL = 30  # seconds; also invalidated when the file changes
 _PLACEHOLDER = "CHANGE_ME"
@@ -45,7 +45,7 @@ def secrets_path() -> Path:
     raw = os.environ.get("FLINT_SOPS_FILE")
     if not raw:
         try:
-            import persistence.secrets_manager as sm
+            import shared.persistence.secrets_manager as sm
             raw = sm.get_config().get("sops_secrets_file")
         except Exception:
             raw = None

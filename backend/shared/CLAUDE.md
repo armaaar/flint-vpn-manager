@@ -14,7 +14,10 @@ enforced by `.importlinter` (`tests/architecture`).
 | `module.py` | `Module` protocol + `UnlockContext` |
 | `jobs.py` | `BackgroundJob` (interval daemon thread) |
 | `events.py` | in-process `EventBus` (`bus`) + events (`GroupDeleted`, `GroupChanged`, `AssignmentChanged`, `DevicesChanged`, `NetworksChanged`) — modules react to each other through these, never by calling each other from routes |
-| `persistence/config_store.py` | `ConfigStore`: locked, atomic (`os.replace`) read-modify-write of `config.json`; `mutate(fn)` for nested sections |
+| `persistence/config_store.py` | `ConfigStore`: locked, atomic (`os.replace`) read-modify-write of `config.json`; `mutate(fn)` for nested sections; `ConfigSection` for one section |
+| `persistence/profile_store.py` | `profile_store.json` (groups, device assignments, display order) — atomic JSON, router backup is its truth on unlock |
+| `persistence/secrets_manager.py` | Fernet-encrypted `secrets.enc` (master password) + the process-wide `config_store()` |
+| `persistence/sops_store.py` | SOPS-encrypted secrets (`secrets/*.enc.yaml`): auto-unlock password, split VPN credentials |
 
 `backend/router/tools/*` and `backend/router/tunnel_id_alloc.py` are
 `sys.modules` aliases of the moved modules — import from `shared` in new code.

@@ -1,4 +1,4 @@
-"""Tests for persistence.sops_store and SOPS auto-unlock."""
+"""Tests for shared.persistence.sops_store and SOPS auto-unlock."""
 
 import json
 import subprocess
@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-import persistence.sops_store as sops
+import shared.persistence.sops_store as sops
 
 
 @pytest.fixture(autouse=True)
