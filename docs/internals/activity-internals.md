@@ -78,10 +78,9 @@ restarts) and is dropped after 2 days or a router reboot.
 - **HNAT** offloads WAN-direct flows: conntrack bytes undercount them.
 - **No domain** for DoH / Private DNS / hard-coded IPs, and for connections
   to IPs a device resolved before capture started (warm-up).
-- **gl-clients** only tracks `br-lan` clients on this router. Usage of
-  devices on app-created networks is their summed connection bytes
-  (`source: "connections"`, shown as "flows"), which miss HNAT-offloaded
-  traffic and non-internet traffic.
+- **gl-clients** is stale on this firmware (frozen counters, active devices
+  shown offline, `br-lan` only), so most usage is summed connection bytes —
+  see Presence and usage.
 - dnsmasq lines carry no year/zone: converted with the chunk header's router
   clock and tz. No RTC — timestamps right after a router boot can be off
   until NTP syncs.
@@ -89,19 +88,21 @@ restarts) and is dropped after 2 days or a router reboot.
 
 ## Presence and usage
 
-One `presence` row per device per chunk (≈ per minute):
+One `presence` row per device per chunk (≈ per minute), for every MAC in
+gl-clients, the neighbour table (`br-*`) or this chunk's traffic. A device
+is **online** if any source says so:
 
-- **gl-clients** (`br-lan`): online flag + rx/tx counters. Usage is the sum of
-  positive counter deltas (a reset after a reboot counts as 0).
-- **Neighbour table** for everyone else on a `br-*` bridge: online when the
-  entry is `REACHABLE`/`DELAY`/`PROBE`/`PERMANENT`. `STALE` is offline unless
-  the device sent DNS or opened a connection in that chunk — idle phones sit in
-  `STALE` for hours. No counters.
-- A device that used the network but has no neighbour entry still gets an
-  online row.
+- gl-clients `online` — unreliable here: `gl_clients_update` marks active
+  devices offline and freezes their counters, and only tracks `br-lan`;
+- a neighbour entry in `REACHABLE`/`DELAY`/`PROBE`/`PERMANENT` (`STALE` alone
+  is not proof either way — idle phones sit there for hours);
+- DNS or a connection from the device in that chunk.
 
-`online_minutes` counts online rows. Usage per device uses the router counters
-when the device has any in the range, else its connection bytes.
+Counters (`total_rx/tx`) come only from gl-clients. **Usage** per device
+uses the sum of positive counter deltas when they moved in the range
+(`source: "router"`, includes HNAT-offloaded traffic), else the device's
+connection bytes (`source: "connections"`, shown as "flows" — misses
+offloaded and non-internet traffic). `online_minutes` counts online rows.
 
 ## Storage (DuckDB, `backend/data/activity.duckdb`)
 

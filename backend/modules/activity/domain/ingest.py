@@ -87,22 +87,11 @@ def ingest_chunk(chunk: Chunk, ctx: IngestContext) -> IngestBatch:
     def device_of(ip: str) -> Optional[str]:
         return ip_mac.get(ip.lower())
 
-    # Presence / usage
-    for s in clients:
-        batch.presence.append(PresenceSample(
-            ts=s.ts, mac=s.mac, ip=s.ip, online=s.online, iface=s.iface,
-            total_rx=s.total_rx, total_tx=s.total_tx, name=s.name,
-            group_id=ctx.group_at(s.mac, s.ts),
-            zone=ctx.zone_of(s.ip) if s.ip else None,
-        ))
-        if s.name:
-            batch.names[s.mac] = s.name
+    for c in clients:
+        if c.name:
+            batch.names[c.mac] = c.name
     for mac, name in lease_names.items():
         batch.names.setdefault(mac, name)
-    # gl-clients only tracks br-lan here; app networks come from the neighbour
-    # table (no counters — their usage is summed from connections at query time)
-    sampled = {s.mac for s in clients}
-    neigh_seen = {mac: v for mac, v in parse_neigh_presence(chunk.neigh).items() if mac not in sampled}
 
     # DNS — first, so this chunk's answers can explain this chunk's connections
     for instance, lines in chunk.dns.items():
@@ -153,23 +142,39 @@ def ingest_chunk(chunk: Chunk, ctx: IngestContext) -> IngestBatch:
             batch.pending_deletes.append(k)
     ctx.answers.evict_before(h.router_time - ANSWER_TTL)
 
-    # Presence for devices gl-clients doesn't track: a device that used the
-    # network in this chunk was online even if its neighbour entry went STALE.
+    _presence(batch, h.router_time, clients, parse_neigh_presence(chunk.neigh), ctx)
+
+    return batch
+
+
+def _presence(batch: IngestBatch, ts: datetime, clients: list[PresenceSample],
+              neigh: dict[str, tuple[Optional[str], str, bool]], ctx: IngestContext) -> None:
+    """One presence row per device seen in the chunk.
+
+    Online if any source says so: gl-clients (often stale on this firmware —
+    it marks active devices offline and only tracks br-lan), a fresh neighbour
+    entry, or traffic in this chunk (idle phones sit in STALE for hours).
+    Counters only come from gl-clients and stay NULL for everyone else.
+    """
     active: dict[str, str] = {}
     for mac, ip in [(r.mac, r.query.client_ip) for r in batch.dns] + \
             [(c.mac, c.src_ip) for c in batch.connections + batch.pending_upserts]:
         if mac:
             active.setdefault(mac, ip)
-    for mac in sorted((set(neigh_seen) | set(active)) - sampled):
-        ip, dev, online = neigh_seen.get(mac, (active.get(mac), None, True))
+    gl = {c.mac: c for c in clients}
+    for mac in sorted(set(gl) | set(neigh) | set(active)):
+        g = gl.get(mac)
+        n_ip, n_dev, n_online = neigh.get(mac, (None, None, False))
+        ip = (g.ip if g else None) or n_ip or active.get(mac)
         batch.presence.append(PresenceSample(
-            ts=h.router_time, mac=mac, ip=ip, online=online or mac in active, iface=dev,
-            total_rx=None, total_tx=None,
-            group_id=ctx.group_at(mac, h.router_time),
+            ts=ts, mac=mac, ip=ip,
+            online=bool(g and g.online) or n_online or mac in active,
+            iface=(g.iface if g else None) or n_dev,
+            total_rx=g.total_rx if g else None, total_tx=g.total_tx if g else None,
+            name=g.name if g else None,
+            group_id=ctx.group_at(mac, ts),
             zone=ctx.zone_of(ip) if ip else None,
         ))
-
-    return batch
 
 
 def _open_connection(ev, boot, device_of, ctx: IngestContext, iface_of: dict[str, str],

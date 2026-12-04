@@ -395,19 +395,21 @@ class DuckDbActivityRepository:
     def _usage(cur, sw: str, sp: list, tr: TimeRange) -> list[dict]:
         """Per device: traffic and online time.
 
-        Traffic comes from the router's gl-clients counters where it keeps them
-        (``br-lan`` only; includes HNAT-offloaded flows), otherwise from the
-        device's connection bytes (``source = "connections"``, undercounts HNAT).
+        Traffic comes from the router's gl-clients counters when they moved in
+        the range (``br-lan`` only; includes HNAT-offloaded flows), otherwise
+        from the device's connection bytes (``source = "connections"``,
+        undercounts HNAT).
         """
         rows = cur.execute(
-            f"""WITH s AS (SELECT mac, ts, online, total_rx,
+            f"""WITH s AS (SELECT mac, ts, online,
                                   total_rx - lag(total_rx) OVER w AS drx,
                                   total_tx - lag(total_tx) OVER w AS dtx
                            FROM presence WHERE ts >= ? AND ts < ? AND {sw} AND mac IS NOT NULL
                            WINDOW w AS (PARTITION BY mac ORDER BY ts)),
                      p AS (SELECT mac, sum(CASE WHEN drx > 0 THEN drx ELSE 0 END) rx,
                                   sum(CASE WHEN dtx > 0 THEN dtx ELSE 0 END) tx,
-                                  count(total_rx) counters,
+                                  -- gl-clients counters freeze on this firmware: trust them only if they moved
+                                  count(*) FILTER (WHERE drx > 0 OR dtx > 0) counters,
                                   count(*) FILTER (WHERE online) mins,
                                   max(ts) FILTER (WHERE online) last_on
                            FROM s GROUP BY mac),

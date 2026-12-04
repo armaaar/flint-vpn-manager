@@ -209,6 +209,13 @@ class TestIngest:
         assert phone.online and phone.ip == PHONE_IP and phone.zone == "lan"
         assert by_mac[LAPTOP_MAC].total_rx == 1000  # gl-clients sample wins, no duplicate
 
+    def test_gl_clients_offline_but_neighbour_reachable(self):
+        """gl-clients goes stale on this firmware; a REACHABLE neighbour wins."""
+        clients = ('{"clients": {"x": {"mac": "aa:bb:cc:dd:ee:01", "ip": "192.168.8.10",'
+                   ' "online": false, "iface": "5G", "total_rx": "5", "total_tx": "6"}}}')
+        [p] = ingest_chunk(parse_chunk(make_chunk(clients=clients)), _ctx()).presence
+        assert p.online and p.iface == "5G" and p.total_rx == 5 and p.ip == LAPTOP_IP
+
 
 class TestEgress:
     def test_parse_addrs(self):

@@ -139,6 +139,7 @@ class TestQueries:
         s = ActivityQueries(repo, FakeDirectory()).summary(Scope.parse("all"), RANGE)
         [u] = s["usage"]
         assert (u["upload"], u["download"], u["online_minutes"]) == (600, 4000, 2)
+        assert u["source"] == "router"
 
     def test_usage_falls_back_to_connections(self, q):
         """The phone has no gl-clients counters: its usage is its connection bytes."""
@@ -148,7 +149,8 @@ class TestQueries:
         assert phone["source"] == "connections" and phone["online_minutes"] >= 1
         conns = q.connections(Scope.parse("device", PHONE_MAC), RANGE)["items"]
         assert phone["download"] == sum(c["bytes_down"] for c in conns) > 0
-        assert by_mac[LAPTOP_MAC]["source"] == "router"
+        # the laptop's gl-clients counters never move in these chunks → frozen, not trusted
+        assert by_mac[LAPTOP_MAC]["source"] == "connections"
 
     def test_dns_list_filters(self, q):
         page = q.dns(Scope.parse("all"), RANGE, outcome="blocked")
