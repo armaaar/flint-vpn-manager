@@ -357,6 +357,22 @@ class TestCtZone:
 class TestStartProtonWgDnsmasq:
     """Test _start_proton_wg_dnsmasq() sets up dnsmasq config, CT zone, and REDIRECT."""
 
+    def test_query_logging_follows_router_flag(self, pwg, ssh):
+        ssh.exec.side_effect = lambda cmd, *a, **k: "y" if "dnsmasq_query_log.on" in cmd else ""
+        pwg._start_proton_wg_dnsmasq("protonwg0", "0x6000")
+        body = next(c[0][1] for c in ssh.write_file.call_args_list
+                    if "dnsmasq.conf.protonwg0" in str(c))
+        assert "log-queries=extra" in body
+        assert "log-facility=/tmp/fvpn_dnslog/protonwg0.log" in body
+        assert body.index("conf-dir=") < body.index("log-facility=")
+
+    def test_query_logging_off_by_default(self, pwg, ssh):
+        ssh.exec.return_value = ""
+        pwg._start_proton_wg_dnsmasq("protonwg0", "0x6000")
+        body = next(c[0][1] for c in ssh.write_file.call_args_list
+                    if "dnsmasq.conf.protonwg0" in str(c))
+        assert "log-facility=/dev/null" in body and "log-queries" not in body
+
     def test_creates_dnsmasq_config_and_rules(self, pwg, ssh):
         ssh.exec.return_value = ""
         pwg._start_proton_wg_dnsmasq("protonwg0", "0x6000", dns="10.2.0.1")

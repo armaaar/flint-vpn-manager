@@ -145,3 +145,13 @@ def tmp_data_dir(tmp_path):
     secrets_manager.DATA_DIR = orig_data_dir
     secrets_manager.SECRETS_FILE = orig_secrets
     secrets_manager.CONFIG_FILE = orig_config
+
+
+@pytest.fixture(autouse=True)
+def _reset_router_coordinators():
+    """Process-wide coordinator state must not leak between tests."""
+    from shared.router.coordination import tunnel_ids
+    from shared.router.coordination.dnsmasq import DnsmasqInstances
+    tunnel_ids._clear_reservations()
+    DnsmasqInstances._reset_rate_limit()
+    yield

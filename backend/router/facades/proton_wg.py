@@ -19,6 +19,12 @@ from consts import (
     PROTO_WIREGUARD_TLS,
 )
 from router.tools.uci import Uci
+from shared.router.coordination.dnsmasq import (
+    QUERY_LOG_DIR,
+    QUERY_LOG_FLAG,
+    STANDALONE_LOG_SHELL,
+    standalone_log_lines,
+)
 
 PROTON_WG_MARKS = ["0x6000", "0x7000", "0x9000", "0xf000"]
 PROTON_WG_DIR = "/etc/fvpn/protonwg"
@@ -753,8 +759,14 @@ class RouterProtonWG:
             f"cache-size=1000\n"
             f"server={dns}@{iface}\n"
             f"conf-dir={conf_dir}\n"
-            f"log-facility=/dev/null\n"
         )
+        # Query logging (Activity capture) is decided by the router-side flag
+        # owned by shared.router.coordination.dnsmasq — log lines must come
+        # after conf-dir so a snippet can never override them.
+        log_on = self._ssh.exec(
+            f"[ -f {QUERY_LOG_FLAG} ] && mkdir -p {QUERY_LOG_DIR} && echo y || true"
+        ).strip() == "y"
+        dnsmasq_conf += standalone_log_lines(iface, log_on)
         self._ssh.write_file(conf_path, dnsmasq_conf)
 
         # 3. Start dnsmasq process
@@ -1202,7 +1214,9 @@ start_service() {
          # main table and egresses via WAN, where 10.2.0.1 is unroutable, so
          # every lookup times out while the tunnel itself looks healthy.
          # Must stay in sync with _start_proton_wg_dnsmasq().
-         printf "port=%s\nbind-dynamic\nno-dhcp-interface=\nno-hosts\ncache-size=1000\nserver=10.2.0.1@%s\nconf-dir=%s\nlog-facility=/dev/null\n" \
+         # Query logging follows the router-side flag (shared.router.coordination.dnsmasq).
+         @@DNSMASQ_LOG_SHELL@@ && \
+         printf "port=%s\nbind-dynamic\nno-dhcp-interface=\nno-hosts\ncache-size=1000\nserver=10.2.0.1@%s\nconf-dir=%s\n$dnsmasq_log" \
            "$dns_port" "$iface" "$conf_dir" > "$dnsmasq_conf" && \
          /usr/sbin/dnsmasq -C "$dnsmasq_conf" \
         ) &
@@ -1214,6 +1228,7 @@ start_service() {
     fi
 }
 """
+        script = script.replace("@@DNSMASQ_LOG_SHELL@@", STANDALONE_LOG_SHELL)
         self._ssh.write_file("/etc/init.d/fvpn-protonwg", script)
         self._ssh.exec("chmod +x /etc/init.d/fvpn-protonwg")
         self._service_ctl.enable("fvpn-protonwg")
