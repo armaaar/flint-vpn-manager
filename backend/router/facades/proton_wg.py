@@ -24,6 +24,7 @@ from shared.router.coordination.dnsmasq import (
     STANDALONE_LOG_SHELL,
     standalone_log_lines,
 )
+from shared.router.coordination.uci_lock import uci_atomic, uci_transaction
 
 PROTON_WG_MARKS = ["0x6000", "0x7000", "0x9000", "0xf000"]
 PROTON_WG_DIR = "/etc/fvpn/protonwg"
@@ -277,11 +278,13 @@ class RouterProtonWG:
         network reload). See the comment above
         ``build_gl_vpn_instance_marker_cmds``.
         """
-        self._uci.multi(build_gl_vpn_instance_marker_cmds(ensure=[iface]))
+        with uci_transaction():
+            self._uci.multi(build_gl_vpn_instance_marker_cmds(ensure=[iface]))
 
     def remove_gl_vpn_instance_marker(self, iface: str) -> None:
         """Delete *iface*'s gl_vpn_instance marker (tunnel deleted)."""
-        self._uci.multi(build_gl_vpn_instance_marker_cmds(remove=[iface]))
+        with uci_transaction():
+            self._uci.multi(build_gl_vpn_instance_marker_cmds(remove=[iface]))
 
     def reconcile_gl_vpn_instance_markers(self) -> list[str]:
         """Ensure markers for every proton-wg tunnel; drop markers of free slots.
@@ -548,7 +551,8 @@ class RouterProtonWG:
             cmds.append(f"uci set firewall.{section}.dest='{iface}'")
         cmds.append("uci commit firewall")
         cmds.append("/etc/init.d/firewall reload >/dev/null 2>&1")
-        self._ssh.exec(" && ".join(cmds))
+        with uci_transaction():
+            self._ssh.exec(" && ".join(cmds))
 
         # 7. Rebuild ALL proton-wg mangle MARK rules
         self.rebuild_mangle_rules()
@@ -594,11 +598,13 @@ class RouterProtonWG:
         self._iproute.link_delete(iface)
 
         # 5. Remove firewall zone + forwarding (legacy + per-zone), rebuild mangle
-        self._uci.delete(f"firewall.fvpn_zone_{iface}")
-        self._uci.delete(f"firewall.fvpn_fwd_{iface}")
-        for zone in self._get_lan_side_zones():
-            self._uci.delete(f"firewall.fvpn_fwd_{iface}_{zone}")
-        self._uci.commit("firewall")
+        zones = self._get_lan_side_zones()
+        with uci_transaction():
+            self._uci.delete(f"firewall.fvpn_zone_{iface}")
+            self._uci.delete(f"firewall.fvpn_fwd_{iface}")
+            for zone in zones:
+                self._uci.delete(f"firewall.fvpn_fwd_{iface}_{zone}")
+            self._uci.commit("firewall")
         # Rebuild mangle script BEFORE firewall reload so the reload
         # picks up the corrected script (without the stopped tunnel).
         self.rebuild_mangle_rules()
@@ -818,6 +824,7 @@ class RouterProtonWG:
             f"sysctl -p {FVPN_SYSCTL_PATH} >/dev/null 2>&1; true"
         )
 
+    @uci_atomic
     def rebuild_mangle_rules(self) -> None:
         """Rebuild mangle MARK rules for ALL active proton-wg tunnels."""
         envs = self._ssh.exec(f"ls {PROTON_WG_DIR}/*.env 2>/dev/null || true").strip()

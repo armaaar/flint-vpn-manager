@@ -19,3 +19,19 @@ _UCI_LOCK = threading.RLock()
 def uci_transaction():
     with _UCI_LOCK:
         yield
+
+
+def uci_atomic(fn):
+    """Decorator: run the whole method under ``uci_transaction()``.
+
+    Use on short set→commit methods. Methods that also restart services
+    (vpn-client ~5–90s, wifi reload) wrap only their set→commit region in
+    ``with uci_transaction():`` so other writers aren't blocked meanwhile.
+    """
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _UCI_LOCK:
+            return fn(*args, **kwargs)
+    return wrapper

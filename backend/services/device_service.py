@@ -22,6 +22,7 @@ from vpn.profile_keys import (
     default_device,
     build_ip_to_network_map,
 )
+from shared.router.coordination.uci_lock import uci_atomic
 
 log = logging.getLogger("flintvpn")
 
@@ -365,6 +366,7 @@ class DeviceService:
         # Invalidate the device cache so the next /api/devices call sees the new assignment
         self.invalidate_cache()
 
+    @uci_atomic
     def set_device_label(self, mac, label, device_class=""):
         """Set a custom label and/or device class for a device.
 

@@ -5,6 +5,7 @@ peer hot-swap via ``wg set``, and deletion.
 """
 
 from consts import PROTO_DEFAULT_MTU, PROTO_WIREGUARD
+from shared.router.coordination.uci_lock import uci_atomic, uci_transaction
 
 
 class RouterWireguard:
@@ -93,6 +94,7 @@ class RouterWireguard:
             "ipv6": ipv6,
         }
 
+    @uci_atomic
     def update_wireguard_peer_live(
         self,
         peer_id: str,
@@ -150,11 +152,13 @@ class RouterWireguard:
 
     def delete_wireguard_config(self, peer_id: str, rule_name: str):
         """Remove a WireGuard config and route policy rule."""
-        self._uci.set(f"route_policy.{rule_name}.enabled", "0")
-        self._uci.commit("route_policy")
+        with uci_transaction():
+            self._uci.set(f"route_policy.{rule_name}.enabled", "0")
+            self._uci.commit("route_policy")
         self._service_ctl.restart("vpn-client")
-        self._uci.delete(f"route_policy.{rule_name}")
-        self._uci.commit("route_policy")
-        self._uci.delete(f"wireguard.{peer_id}")
-        self._uci.commit("wireguard")
+        with uci_transaction():
+            self._uci.delete(f"route_policy.{rule_name}")
+            self._uci.commit("route_policy")
+            self._uci.delete(f"wireguard.{peer_id}")
+            self._uci.commit("wireguard")
         self._service_ctl.restart("vpn-client")

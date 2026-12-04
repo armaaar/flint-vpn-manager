@@ -12,6 +12,7 @@ from consts import (
     HEALTH_GREEN,
     HEALTH_RED,
 )
+from shared.router.coordination.uci_lock import uci_transaction
 
 
 class RouterTunnel:
@@ -37,8 +38,9 @@ class RouterTunnel:
         if rule_exists == "MISSING":
             raise RuntimeError(f"Route policy rule {rule_name} does not exist.")
 
-        self._uci.set(f"route_policy.{rule_name}.enabled", "1")
-        self._uci.commit("route_policy")
+        with uci_transaction():
+            self._uci.set(f"route_policy.{rule_name}.enabled", "1")
+            self._uci.commit("route_policy")
 
         self._service_ctl.restart("vpn-client")
 
@@ -56,11 +58,12 @@ class RouterTunnel:
         Disables kill switch before disabling the rule to prevent devices
         from losing internet when the tunnel goes down.
         """
-        self._uci.multi([
-            f"uci set route_policy.{rule_name}.killswitch='0'",
-            f"uci set route_policy.{rule_name}.enabled='0'",
-            "uci commit route_policy",
-        ])
+        with uci_transaction():
+            self._uci.multi([
+                f"uci set route_policy.{rule_name}.killswitch='0'",
+                f"uci set route_policy.{rule_name}.enabled='0'",
+                "uci commit route_policy",
+            ])
 
         self._service_ctl.restart("vpn-client")
 
@@ -71,10 +74,11 @@ class RouterTunnel:
             except Exception:
                 pass
 
-        self._uci.multi([
-            f"uci set route_policy.{rule_name}.killswitch='1'",
-            "uci commit route_policy",
-        ])
+        with uci_transaction():
+            self._uci.multi([
+                f"uci set route_policy.{rule_name}.killswitch='1'",
+                "uci commit route_policy",
+            ])
 
     def get_rule_interface(self, rule_name: str) -> Optional[str]:
         """Get the network interface name assigned to a rule by vpn-client.

@@ -21,6 +21,7 @@ The raw ``ssh`` handle is kept for file operations and process signaling.
 import logging
 
 from consts import ADBLOCK_HOSTS_PATH, ADBLOCK_RULES_SCRIPT
+from shared.router.coordination.uci_lock import uci_atomic
 
 log = logging.getLogger("flintvpn")
 
@@ -138,6 +139,7 @@ class RouterAdblock:
 
     # ── Full teardown ──────────────────────────────────────────────────
 
+    @uci_atomic
     def cleanup_adblock(self) -> None:
         """Remove all adblock infrastructure from the router. Idempotent."""
         self._remove_all_snippets()

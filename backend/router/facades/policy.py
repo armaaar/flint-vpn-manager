@@ -4,6 +4,7 @@ Delegates to tool-layer objects (Uci) via explicit tool injection.
 """
 
 from router.tools.uci import Uci, _quote
+from shared.router.coordination.uci_lock import uci_atomic
 
 
 class RouterPolicy:
@@ -45,6 +46,7 @@ class RouterPolicy:
                 fvpn_rules.append(data)
         return fvpn_rules
 
+    @uci_atomic
     def reorder_vpn_rules(self, rule_names: list) -> None:
         """Reorder route_policy sections to match the given list.
 
@@ -92,6 +94,7 @@ class RouterPolicy:
 
     # ── Kill Switch ──────────────────────────────────────────────────────
 
+    @uci_atomic
     def set_kill_switch(self, rule_name: str, enabled: bool):
         """Enable or disable kill switch on a route policy rule.
 
@@ -117,6 +120,7 @@ class RouterPolicy:
         """Read the live profile name from route_policy.{rule}.name."""
         return self._uci.get(f"route_policy.{rule_name}.name").strip()
 
+    @uci_atomic
     def rename_profile(self, rule_name: str, new_name: str,
                        peer_id: str = "", client_uci_id: str = ""):
         """Rename a VPN profile by updating all 3 router UCI fields atomically.

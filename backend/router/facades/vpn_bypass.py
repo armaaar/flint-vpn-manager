@@ -25,6 +25,7 @@ from consts import (
     BYPASS_SCRIPT_PATH,
     BYPASS_TABLE,
 )
+from shared.router.coordination.uci_lock import uci_atomic
 
 if TYPE_CHECKING:
     from router.tools.iptables import Ip6tables, Iptables
@@ -113,6 +114,7 @@ class RouterVpnBypass:
                 "/etc/init.d/dnsmasq restart >/dev/null 2>&1 &"
             )
 
+    @uci_atomic
     def cleanup(self) -> None:
         """Remove all bypass artifacts from the router."""
         self._iptables.delete_chain("mangle", "ROUTE_POLICY", BYPASS_CHAIN)

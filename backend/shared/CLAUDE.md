@@ -39,7 +39,11 @@ enforced by `.importlinter` (`tests/architecture`).
 ## Shared router resources — go through a coordinator
 
 - **UCI staging is global**: a `uci commit X` persists everything anyone
-  staged for X. Hold `uci_transaction()` across the whole set→commit.
+  staged for X. Hold `uci_transaction()` across the whole set→commit —
+  `@uci_atomic` on short methods, `with uci_transaction():` around just the
+  set→commit region when the method also restarts vpn-client or wifi (don't
+  block other writers for 90s). `Uci.commit/multi/batch*/ensure_firewall_include`
+  take it themselves. Re-entrant; only serialises our own threads.
 - **Tunnel IDs (300–399)**: only `coordination.tunnel_ids.next_tunnel_id`.
 - **dnsmasq**: `DnsmasqInstances`. GL instances (main `cfgXXXX`,
   `wgclientN`) run in a **procd ujail** that mounts only the UCI

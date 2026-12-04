@@ -4,6 +4,8 @@ Delegates to tool-layer objects (Uci, Ipset, ServiceCtl) via explicit
 tool injection.
 """
 
+from shared.router.coordination.uci_lock import uci_atomic
+
 
 class RouterFirewall:
     """Facade for firewall and ipset operations on the GL.iNet Flint 2."""
@@ -16,6 +18,7 @@ class RouterFirewall:
 
     # ── UCI Apply ────────────────────────────────────────────────────────
 
+    @uci_atomic
     def fvpn_uci_apply(self, uci_batch: str, reload: bool = True) -> None:
         """Apply a multi-line UCI batch script and optionally reload firewall.
 
@@ -60,6 +63,7 @@ class RouterFirewall:
 
     # ── IPv6 Leak Prevention ───────────────────────────────────────────
 
+    @uci_atomic
     def ensure_ipv6_router_enabled(self) -> None:
         """Enable IPv6 at the router level with NAT6 mode.
 
@@ -103,6 +107,7 @@ class RouterFirewall:
         self._service_ctl.reload("dnsmasq")
         self._service_ctl.reload("firewall")
 
+    @uci_atomic
     def disable_ipv6_router(self) -> None:
         """Disable IPv6 at the router level. Idempotent."""
         SYSCTL_FILE = "/etc/sysctl.d/99-fvpn-ipv6.conf"
@@ -146,6 +151,7 @@ class RouterFirewall:
         self._ssh.exec(f"chmod +x {IPV6_FWD_SCRIPT}")
         self._uci.ensure_firewall_include("fvpn_ipv6_fwd", IPV6_FWD_SCRIPT)
 
+    @uci_atomic
     def remove_ipv6_leak_protection(self) -> None:
         """Remove the IPv6 FORWARD block and firewall include."""
         from consts import IPV6_FWD_SCRIPT
@@ -233,6 +239,7 @@ class RouterFirewall:
         )
         self._service_ctl.restart("avahi-daemon", background=True)
 
+    @uci_atomic
     def _ensure_mdns_firewall_rules(self, networks: list[dict]) -> bool:
         """Add Allow-mDNS firewall rules for zones that reject INPUT.
 

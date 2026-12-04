@@ -12,7 +12,7 @@ from shared.router.coordination.dnsmasq import (
     DnsmasqInstances,
     standalone_log_lines,
 )
-from shared.router.coordination.uci_lock import uci_transaction
+from shared.router.coordination.uci_lock import uci_atomic, uci_transaction
 
 
 # ── Tunnel IDs ───────────────────────────────────────────────────────────
@@ -166,3 +166,46 @@ def test_standalone_log_lines():
     on = standalone_log_lines("protonwg0", True)
     assert "log-queries=extra" in on and "/tmp/fvpn_dnslog_protonwg0.log" in on
     assert QUERY_LOG_FLAG in STANDALONE_LOG_SHELL and "$iface" in STANDALONE_LOG_SHELL
+
+
+def test_uci_atomic_serialises_with_open_transactions():
+    """A decorated set→commit method waits while another thread stages."""
+    order = []
+    staged = threading.Event()
+
+    @uci_atomic
+    def commit_other():
+        order.append("other-commit")
+
+    def stager():
+        with uci_transaction():
+            order.append("stage")
+            staged.set()
+            t2.start()
+            t2.join(0.2)          # other thread must still be blocked
+            order.append("commit")
+
+    t2 = threading.Thread(target=commit_other)
+    t1 = threading.Thread(target=stager)
+    t1.start(); t1.join(); t2.join()
+    assert order == ["stage", "commit", "other-commit"]
+
+
+def test_uci_tool_sequences_take_the_lock():
+    from shared.router.tools.uci import Uci
+    seen = []
+
+    class Ssh:
+        def exec(self, cmd, **kw):
+            seen.append(uci_lock_held())
+            return ""
+
+    def uci_lock_held():
+        from shared.router.coordination import uci_lock
+        return uci_lock._UCI_LOCK._is_owned()
+
+    u = Uci(Ssh())
+    u.commit("firewall")
+    u.multi(["uci set a.b=c", "uci commit a"])
+    u.ensure_firewall_include("x", "/etc/x.sh")
+    assert seen and all(seen)

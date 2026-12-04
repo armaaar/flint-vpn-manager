@@ -13,6 +13,7 @@ import ipaddress
 import re
 
 from router.tools.uci import Uci
+from shared.router.coordination.uci_lock import uci_atomic, uci_transaction
 
 _SAFE_NAME_RE = re.compile(r'^[a-zA-Z0-9_-]+$')
 
@@ -201,6 +202,7 @@ class RouterLanAccess:
 
     # ── Zone Forwarding Rules ─────────────────────────────────────────
 
+    @uci_atomic
     def set_zone_forwarding(self, src_zone: str, dest_zone: str, allowed: bool) -> None:
         """Create or remove a firewall forwarding entry between two zones."""
         if not _SAFE_NAME_RE.match(src_zone) or not _SAFE_NAME_RE.match(dest_zone):
@@ -227,6 +229,7 @@ class RouterLanAccess:
 
     # ── WiFi Isolation ────────────────────────────────────────────────
 
+    @uci_atomic
     def set_wifi_isolation(self, wifi_sections: list[str], enabled: bool) -> None:
         """Toggle AP isolation for wireless interfaces and reload WiFi once."""
         val = "1" if enabled else "0"
@@ -241,6 +244,7 @@ class RouterLanAccess:
 
     # ── IPv6 per-network ─────────────────────────────────────────────
 
+    @uci_atomic
     def set_ipv6(self, net_section: str, enabled: bool) -> None:
         """Enable or disable IPv6 (RA + DHCPv6 + prefix delegation) on a network.
 
@@ -353,6 +357,7 @@ class RouterLanAccess:
         if self._ip6tables:
             yield self._ip6tables
 
+    @uci_atomic
     def cleanup_exceptions(self) -> None:
         """Remove all exception iptables/ip6tables rules and firewall include."""
         for ipt in self._all_iptables():
@@ -685,10 +690,12 @@ class RouterLanAccess:
         for s in wifi_sections:
             if not _SAFE_NAME_RE.match(s):
                 raise ValueError(f"Invalid section: {s!r}")
-            self._uci.set(f"wireless.{s}.disabled", val)
-        if net_section and _SAFE_NAME_RE.match(net_section):
-            self._uci.set(f"network.{net_section}.disabled", val)
-        self._uci.commit("wireless", "network")
+        with uci_transaction():
+            for s in wifi_sections:
+                self._uci.set(f"wireless.{s}.disabled", val)
+            if net_section and _SAFE_NAME_RE.match(net_section):
+                self._uci.set(f"network.{net_section}.disabled", val)
+            self._uci.commit("wireless", "network")
         self._service_ctl.wifi_reload()
 
     def update_network_wireless(self, wifi_section: str, settings: dict) -> None:
@@ -696,7 +703,7 @@ class RouterLanAccess:
         if not _SAFE_NAME_RE.match(wifi_section):
             raise ValueError(f"Invalid section: {wifi_section!r}")
         allowed = {"ssid", "key", "encryption", "hidden", "isolate", "disabled"}
-        any_set = False
+        updates = {}
         for key, val in settings.items():
             if key not in allowed:
                 continue
@@ -704,11 +711,13 @@ class RouterLanAccess:
                 continue
             if key in ("hidden", "isolate", "disabled"):
                 val = "1" if val else "0"
-            self._uci.set(f"wireless.{wifi_section}.{key}", str(val))
-            any_set = True
-        if not any_set:
+            updates[key] = str(val)
+        if not updates:
             return
-        self._uci.commit("wireless")
+        with uci_transaction():
+            for key, val in updates.items():
+                self._uci.set(f"wireless.{wifi_section}.{key}", val)
+            self._uci.commit("wireless")
         self._service_ctl.wifi_reload()
 
     def create_network(self, zone_id: str, ssid: str, password: str,
@@ -820,27 +829,28 @@ class RouterLanAccess:
             )
         prefix = zone_id
         configs = ["wireless", "network", "firewall", "dhcp"]
-        cmds = []
-        for config in configs:
-            raw = self._ssh.exec(f"uci show {config} 2>/dev/null || true")
-            sections = Uci.parse_show(raw, config)
-            for section in sections:
-                if section.startswith(prefix):
-                    cmds.append(f"uci -q delete {config}.{section}")
-        if not cmds:
-            return
+        with uci_transaction():
+            cmds = []
+            for config in configs:
+                raw = self._ssh.exec(f"uci show {config} 2>/dev/null || true")
+                sections = Uci.parse_show(raw, config)
+                for section in sections:
+                    if section.startswith(prefix):
+                        cmds.append(f"uci -q delete {config}.{section}")
+            if not cmds:
+                return
 
-        # Shrink each radio's BssidNum to what the remaining AP ifaces need
-        ap_ifaces = self._ap_ifnames_by_radio(exclude_prefix=prefix)
-        for device, ifname_prefix, dat_path in self._RADIOS:
-            needed = _required_bssid_num(ifname_prefix, ap_ifaces[device])
-            cmds.append(_set_bssid_num_cmd(dat_path, needed))
+            # Shrink each radio's BssidNum to what the remaining AP ifaces need
+            ap_ifaces = self._ap_ifnames_by_radio(exclude_prefix=prefix)
+            for device, ifname_prefix, dat_path in self._RADIOS:
+                needed = _required_bssid_num(ifname_prefix, ap_ifaces[device])
+                cmds.append(_set_bssid_num_cmd(dat_path, needed))
 
-        cmds.extend([
-            "uci commit wireless", "uci commit network",
-            "uci commit firewall", "uci commit dhcp",
-        ])
-        self._ssh.exec(" ; ".join(cmds))
+            cmds.extend([
+                "uci commit wireless", "uci commit network",
+                "uci commit firewall", "uci commit dhcp",
+            ])
+            self._ssh.exec(" ; ".join(cmds))
         self._reload_wifi_driver()
 
     def _reload_wifi_driver(self) -> None:
@@ -902,11 +912,12 @@ class RouterLanAccess:
                 keep.append(net)
         if keep == current:
             return False
-        if keep:
-            self._uci.set("route_policy.global.append_source_if", " ".join(keep))
-        else:
-            self._uci.delete("route_policy.global.append_source_if")
-        self._uci.commit("route_policy")
+        with uci_transaction():
+            if keep:
+                self._uci.set("route_policy.global.append_source_if", " ".join(keep))
+            else:
+                self._uci.delete("route_policy.global.append_source_if")
+            self._uci.commit("route_policy")
         self._ssh.exec("sync; /etc/init.d/vpn-client restart >/dev/null 2>&1", timeout=90)
         return True
 

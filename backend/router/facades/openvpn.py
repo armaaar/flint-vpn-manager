@@ -5,6 +5,7 @@ config file management, and deletion.
 """
 
 from consts import PROTO_OPENVPN
+from shared.router.coordination.uci_lock import uci_transaction
 
 
 class RouterOpenvpn:
@@ -111,13 +112,15 @@ class RouterOpenvpn:
 
     def delete_openvpn_config(self, client_uci_id: str, rule_name: str):
         """Remove an OpenVPN client config and route policy rule."""
-        self._uci.set(f"route_policy.{rule_name}.enabled", "0")
-        self._uci.commit("route_policy")
+        with uci_transaction():
+            self._uci.set(f"route_policy.{rule_name}.enabled", "0")
+            self._uci.commit("route_policy")
         self._service_ctl.restart("vpn-client")
-        self._uci.delete(f"route_policy.{rule_name}")
-        self._uci.commit("route_policy")
-        self._uci.delete(f"ovpnclient.{client_uci_id}")
-        self._uci.commit("ovpnclient")
+        with uci_transaction():
+            self._uci.delete(f"route_policy.{rule_name}")
+            self._uci.commit("route_policy")
+            self._uci.delete(f"ovpnclient.{client_uci_id}")
+            self._uci.commit("ovpnclient")
         profile_dir = f"/etc/openvpn/profiles/{client_uci_id}"
         self._ssh.exec(f"rm -rf {profile_dir} 2>/dev/null")
         self._service_ctl.restart("vpn-client")

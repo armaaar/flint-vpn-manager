@@ -24,6 +24,7 @@ from typing import Optional
 
 import persistence.profile_store as profile_store
 from consts import PROFILE_TYPE_NO_INTERNET
+from shared.router.coordination.uci_lock import uci_atomic
 
 
 NOINT_IPSET = "fvpn_noint_macs"
@@ -180,6 +181,7 @@ def _deploy_include(router) -> None:
     router.uci.ensure_firewall_include(_UCI_INCLUDE, _SCRIPT_PATH)
 
 
+@uci_atomic
 def _remove_include(router) -> None:
     """Remove the include script, .macs file, ipset, and UCI registration."""
     try:
@@ -202,6 +204,7 @@ def _write_macs_file(router, macs: set) -> None:
 # ── Migration ─────────────────────────────────────────────────────────
 
 
+@uci_atomic
 def _migrate_legacy(router) -> None:
     """Remove all legacy UCI sections (hash:ip ipset, single rule, per-zone rules, UCI ipset)."""
     dirty = False

@@ -6,6 +6,7 @@ The raw ``ssh`` handle is kept only for ubus, cat, and iwinfo commands.
 """
 
 import json
+from shared.router.coordination.uci_lock import uci_atomic
 
 
 def _is_wifi_iface(iface: str) -> bool:
@@ -315,6 +316,7 @@ class RouterDevices:
                     out[token] = rule_name
         return out
 
+    @uci_atomic
     def set_device_vpn(self, mac: str, rule_name: str):
         """Add a device (by MAC) to a VPN tunnel's route policy rule.
 
@@ -330,6 +332,7 @@ class RouterDevices:
         if ipset_name:
             self._ipset.add(ipset_name, mac)
 
+    @uci_atomic
     def remove_device_from_vpn(self, mac: str, rule_name: str):
         """Remove a device (by MAC) from a VPN tunnel's route policy rule.
 
@@ -370,6 +373,7 @@ class RouterDevices:
         """Make GL's per-group DNS marking match the route_policy assignments."""
         self._ssh.exec(self.SYNC_DNS_MARKS_CMD)
 
+    @uci_atomic
     def remove_device_from_all_vpn(self, mac: str):
         """Remove a device from ALL Flint VPN Manager route policy rules AND proton-wg ipsets.
 
@@ -438,6 +442,7 @@ class RouterDevices:
             if fields.get("mac", "").lower() == mac_lower:
                 self._uci.delete(f"dhcp.{name}")
 
+    @uci_atomic
     def set_static_lease(self, mac: str, ip: str, hostname: str = ""):
         """Create a static DHCP lease so the device always gets the same IP.
 
@@ -455,6 +460,7 @@ class RouterDevices:
         self._uci.commit("dhcp")
         self._service_ctl.reload("dnsmasq", background=True)
 
+    @uci_atomic
     def remove_static_lease(self, mac: str):
         """Remove all static DHCP leases for a MAC (fvpn_ and router-managed)."""
         self._remove_all_leases_for_mac(mac)

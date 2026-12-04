@@ -52,6 +52,7 @@ from consts import (
     SPLITVPN_SCRIPT_PATH,
     SPLITVPN_TABLE_BASE,
 )
+from shared.router.coordination.uci_lock import uci_atomic
 
 if TYPE_CHECKING:
     from router.tools import SshExecutor
@@ -836,6 +837,7 @@ class RouterSplitVpn:
 
     # ── Host routing / firewall / DNS ─────────────────────────────────────
 
+    @uci_atomic
     def apply_routing(self, instances: list[dict]) -> None:
         """(Re)build marks, tables, forward rules and DNS for all instances.
 

@@ -9,6 +9,8 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
+from shared.router.coordination.uci_lock import uci_atomic
+
 if TYPE_CHECKING:
     from shared.router.tools import SshExecutor
 
@@ -65,6 +67,7 @@ class Uci:
         """Remove a value from a UCI list field (exact-match)."""
         self._ssh.exec(f"uci del_list {path}='{_quote(value)}'")
 
+    @uci_atomic
     def commit(self, *configs: str) -> None:
         """Commit one or more UCI configs."""
         cmd = " && ".join(f"uci commit {c}" for c in configs)
@@ -129,6 +132,7 @@ class Uci:
 
     # ── Multi-command / batch operations ────────────────────────────────
 
+    @uci_atomic
     def ensure_firewall_include(
         self, name: str, script_path: str, reload: str = "1"
     ) -> None:
@@ -146,11 +150,13 @@ class Uci:
             f"uci commit firewall)"
         )
 
+    @uci_atomic
     def multi(self, cmds: list[str]) -> None:
         """Execute multiple UCI commands chained with ``&&``."""
         if cmds:
             self._ssh.exec(" && ".join(cmds))
 
+    @uci_atomic
     def batch_sections(
         self,
         sections: list[tuple[str, dict]],
@@ -189,6 +195,7 @@ class Uci:
         if lines:
             self.batch("\n".join(lines) + "\n", *commit_configs)
 
+    @uci_atomic
     def batch(self, lines: str, *commit_configs: str) -> None:
         """Write UCI commands to a temp file and execute via ``uci batch``.
 
@@ -205,6 +212,7 @@ class Uci:
         cmd += f" && rm -f {tmp}"
         self._ssh.exec(cmd)
 
+    @uci_atomic
     def batch_set(
         self,
         section: str,
