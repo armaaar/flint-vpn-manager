@@ -1,0 +1,23 @@
+#!/bin/sh /etc/rc.common
+# Flint VPN Manager — Activity capture (modules/activity). Two instances:
+#   spool     — activity_spool.sh (chunks logs + snapshots every minute)
+#   conntrack — connection NEW/DESTROY events appended to conn.log
+# respawn 3600 5 0: retry forever, never give up after crashes.
+START=99
+STOP=10
+USE_PROCD=1
+
+BASE=/tmp/fvpn_activity
+
+start_service() {
+    mkdir -p "$BASE/spool"
+    procd_open_instance spool
+    procd_set_param command /bin/sh /etc/fvpn/activity/activity_spool.sh
+    procd_set_param respawn 3600 5 0
+    procd_close_instance
+
+    procd_open_instance conntrack
+    procd_set_param command /bin/sh -c "exec conntrack -E -e NEW,DESTROY -o timestamp,id -b 8388608 >> $BASE/conn.log 2>> $BASE/conn.err"
+    procd_set_param respawn 3600 5 0
+    procd_close_instance
+}

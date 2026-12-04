@@ -39,7 +39,7 @@ during the upgrade too (never `network restart`, `firewall restart`, `ifup/ifdow
    ```
    Output holds secrets (WiFi PSKs, WG private keys) → lives in `~/flint-router-backups/`, never in the repo.
 3. Check the keep-list. `/etc/sysupgrade.conf` must list everything the app put outside `/etc/config`:
-   `/etc/fvpn/`, `/etc/init.d/fvpn-protonwg`, `/etc/init.d/fvpn-eth-watchdog`, their `/etc/rc.d/` links,
+   `/etc/fvpn/`, `/etc/init.d/fvpn-protonwg`, `/etc/init.d/fvpn-eth-watchdog`, `/etc/init.d/fvpn-activity` (re-deployed on unlock if lost), their `/etc/rc.d/` links,
    `/etc/sysctl.d/99-fvpn*.conf`, `/etc/sysctl.d/99-disable-ipv6.conf`, `/usr/bin/proton-wg`.
    Verify with `ssh root@192.168.8.1 'sysupgrade -l' | grep -E 'fvpn|proton'`.
    `/usr/bin/proton-wg` is the critical one — it is not part of any package and is not

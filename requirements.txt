@@ -7,6 +7,9 @@ mcp[cli]>=1.27.0
 httpx>=0.28.0
 pytest>=8.0.0
 import-linter>=2.1  # architecture contracts (.importlinter), run by tests/architecture
+duckdb>=1.1  # activity history store
+maxminddb>=2.6  # DB-IP Lite geolocation (activity)
+tldextract>=5.1  # registrable domains (activity), bundled suffix list
 
 # proton-vpn-api-core is NOT installed from PyPI — the PyPI package is a
 # 0.0.1 placeholder. The real v4.x library ships with the official

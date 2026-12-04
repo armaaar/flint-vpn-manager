@@ -18,7 +18,8 @@ log = logging.getLogger("flintvpn")
 
 def build_modules() -> list:
     """Construct every module. Order = unlock order."""
-    return []
+    from modules.activity.module import ActivityModule
+    return [ActivityModule(DATA_DIR)]
 
 
 def register_modules(app, registry) -> list:

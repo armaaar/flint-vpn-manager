@@ -59,3 +59,30 @@ forbidden_modules =
     modules.*.application
     modules.*.adapters.outbound
     modules.*.module
+
+[importlinter:contract:module-layers]
+name = inside a module, dependencies point inward
+type = layers
+layers =
+    module
+    adapters
+    application
+    domain
+containers =
+    modules.activity
+
+[importlinter:contract:domain-is-pure]
+name = module domains import no router, transport or legacy code
+type = forbidden
+source_modules =
+    modules.*.domain
+forbidden_modules =
+    shared.router
+    shared.jobs
+    services
+    routes
+    router
+    vpn
+    background
+    persistence
+    proton_vpn

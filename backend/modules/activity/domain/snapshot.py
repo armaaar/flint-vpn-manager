@@ -1,0 +1,96 @@
+"""Parsers for the device snapshots carried in every chunk.
+
+Every chunk carries the router's view *at the time it was written*: the
+neighbour table, DHCP leases and gl-clients. IP→MAC attribution uses these
+— not the live state when the app ingests — so catching up after the app
+was down attributes old traffic to whoever held the IP back then
+(incl. IPv6 privacy addresses and static IPs, which DHCP leases miss).
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Optional
+
+from modules.activity.domain.model import PresenceSample, normalize_mac
+
+
+def parse_neigh(lines: list[str]) -> dict[str, str]:
+    """``ip neigh show`` → {ip: mac}, LAN bridges only (``dev br-*``)."""
+    out: dict[str, str] = {}
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 5 or "lladdr" not in parts:
+            continue
+        try:
+            dev = parts[parts.index("dev") + 1]
+            mac = normalize_mac(parts[parts.index("lladdr") + 1])
+        except (ValueError, IndexError):
+            continue
+        if dev.startswith("br-"):
+            out[parts[0].lower()] = mac
+    return out
+
+
+def parse_leases(lines: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """/tmp/dhcp.leases → ({ip: mac}, {mac: hostname})."""
+    ip_mac: dict[str, str] = {}
+    names: dict[str, str] = {}
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        try:
+            mac = normalize_mac(parts[1])
+        except ValueError:
+            continue
+        ip_mac[parts[2].lower()] = mac
+        if parts[3] != "*":
+            names[mac] = parts[3]
+    return ip_mac, names
+
+
+def parse_gl_clients(raw: str, ts: datetime) -> list[PresenceSample]:
+    """``ubus call gl-clients list`` JSON → presence/usage samples."""
+    try:
+        data = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        return []
+    clients = data.get("clients") or {}
+    samples = []
+    for key, c in clients.items():
+        try:
+            mac = normalize_mac(c.get("mac") or key)
+        except ValueError:
+            continue
+        samples.append(PresenceSample(
+            ts=ts,
+            mac=mac,
+            ip=c.get("ip") or None,
+            online=bool(c.get("online")),
+            iface=c.get("iface") or None,
+            total_rx=_int(c.get("total_rx")),
+            total_tx=_int(c.get("total_tx")),
+            name=c.get("name") or None,
+        ))
+    return samples
+
+
+def _int(v) -> Optional[int]:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def ip_to_mac_map(neigh: list[str], leases: list[str], clients: list[PresenceSample]) -> dict[str, str]:
+    """Merge the chunk's sources: gl-clients < leases < neighbour table."""
+    out: dict[str, str] = {}
+    for s in clients:
+        if s.ip:
+            out[s.ip.lower()] = s.mac
+    lease_ips, _ = parse_leases(leases)
+    out.update(lease_ips)
+    out.update(parse_neigh(neigh))
+    return out
