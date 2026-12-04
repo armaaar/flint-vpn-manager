@@ -12,6 +12,8 @@
   import VpnBypassPage from '../lib/components/bypass/VpnBypassPage.svelte';
   import SplitVpnPage from '../lib/components/splitvpn/SplitVpnPage.svelte';
   import LogsModal from '../lib/components/modals/LogsModal.svelte';
+  import ActivityPage from '../features/activity/ActivityPage.svelte';
+  import { parseHash, viewHash, DEFAULT_RANGE } from '../lib/routes';
 
   let refreshing = false;
   let initialLoading = true;
@@ -23,7 +25,8 @@
   let selectedDevice = null;
   let showCreate = false;
   let editProfile = null;
-  let dashboardView = 'dashboard'; // 'dashboard' | 'settings' | 'networks' | 'bypass' | 'split-vpns'
+  let dashboardView = 'dashboard'; // see View in lib/routes.ts
+  let activityRoute = { scope: 'all', id: null, range: DEFAULT_RANGE };
   let settingsTab = '';  // passed to SettingsPage from hash
   let showLogs = false;
   let showServerPicker = false;
@@ -40,37 +43,14 @@
   $: groupItems = $profiles.map(p => ({ ...p }));
 
   function readHash() {
-    const hash = window.location.hash.replace('#', '');
-    if (hash.startsWith('settings')) {
-      dashboardView = 'settings';
-      settingsTab = hash.split('/')[1] || '';
-    } else if (hash === 'networks') {
-      dashboardView = 'networks';
-      settingsTab = '';
-    } else if (hash === 'bypass') {
-      dashboardView = 'bypass';
-      settingsTab = '';
-    } else if (hash === 'split-vpns') {
-      dashboardView = 'split-vpns';
-      settingsTab = '';
-    } else {
-      dashboardView = 'dashboard';
-      settingsTab = '';
-    }
+    const route = parseHash(window.location.hash);
+    dashboardView = route.view;
+    settingsTab = route.tab;
+    activityRoute = route.activity;
   }
 
   function navigateTo(view, tab = '') {
-    if (view === 'settings') {
-      window.location.hash = tab ? `settings/${tab}` : 'settings';
-    } else if (view === 'networks') {
-      window.location.hash = 'networks';
-    } else if (view === 'bypass') {
-      window.location.hash = 'bypass';
-    } else if (view === 'split-vpns') {
-      window.location.hash = 'split-vpns';
-    } else {
-      window.location.hash = '';
-    }
+    window.location.hash = viewHash(view, tab);
     dashboardView = view;
     settingsTab = tab;
     selectedDevice = null;
@@ -232,6 +212,7 @@
       <a href="#networks" class:active={dashboardView === 'networks'} on:click|preventDefault={() => navigateTo('networks')}><span class="nav-icon">🔗</span> Networks</a>
       <a href="#bypass" class:active={dashboardView === 'bypass'} on:click|preventDefault={() => navigateTo('bypass')}><span class="nav-icon">🔀</span> VPN Bypass</a>
       <a href="#split-vpns" class:active={dashboardView === 'split-vpns'} on:click|preventDefault={() => navigateTo('split-vpns')}><span class="nav-icon">🏢</span> Split VPNs</a>
+      <a href="#activity/all" class:active={dashboardView === 'activity'} on:click|preventDefault={() => navigateTo('activity')}><span class="nav-icon">📈</span> Activity</a>
       <a href="#settings" class:active={dashboardView === 'settings'} on:click|preventDefault={() => navigateTo('settings')}><span class="nav-icon">⚙</span> Settings</a>
       <a href="#" on:click|preventDefault={() => showLogs = true}><span class="nav-icon">📋</span> Logs</a>
     </div>
@@ -271,6 +252,8 @@
       <VpnBypassPage on:back={() => navigateTo('dashboard')} />
     {:else if dashboardView === 'split-vpns'}
       <SplitVpnPage on:back={() => navigateTo('dashboard')} />
+    {:else if dashboardView === 'activity'}
+      <ActivityPage route={activityRoute} onback={() => navigateTo('dashboard')} />
     {:else}
     <div class="content-header">
       <h2>Dashboard</h2>

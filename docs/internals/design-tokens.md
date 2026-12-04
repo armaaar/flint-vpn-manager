@@ -103,6 +103,20 @@ All design tokens live as CSS custom properties in `frontend/src/app.css` `:root
 | `--grad-novpn` | Purple gradient for NoVPN groups |
 | `--grad-nointernet` | Dark gradient for NoInternet groups |
 
+### Charts (Activity)
+Categorical slots are used **in this fixed order, never cycled**; a 9th series
+folds into "Other". Validated with the dataviz palette validator against
+`--surface` (`#211d2b`): CVD adjacent ΔE ≥ 10.1, normal-vision ≥ 21.1, all ≥ 3:1.
+Text next to a mark stays in `--fg*`; the mark carries the colour.
+
+| Token | Value | Usage |
+|-------|-------|-------|
+| `--chart-1` … `--chart-8` | blue `#338ced`, orange `#e76624`, aqua `#00a888`, yellow `#d28e05`, magenta `#e24d8b`, green `#0aac23`, violet `#9887ef`, red `#eb6263` | Categorical series (egress, categories, outcomes) |
+| `--chart-seq` | `#338ced` | Single-hue magnitude (bars, area) |
+| `--chart-seq-weak` | `rgba(51,140,237,.18)` | Area fill / bar track |
+| `--chart-grid` | `#2a2636` | Gridlines (recessive) |
+| `--chart-axis` | `#6b6580` | Axis labels |
+
 ### Transition
 | Token | Value |
 |-------|-------|

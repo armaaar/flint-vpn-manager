@@ -4,6 +4,7 @@
   import ServersTab from './ServersTab.svelte';
   import AdblockTab from './AdblockTab.svelte';
   import SecurityTab from './SecurityTab.svelte';
+  import ActivityTab from '../../../features/activity/ActivityTab.svelte';
 
   const dispatch = createEventDispatcher();
 
@@ -13,6 +14,7 @@
     { id: 'general', label: 'General', icon: '⚙' },
     { id: 'servers', label: 'Servers', icon: '🌐' },
     { id: 'adblock', label: 'DNS Ad Blocker', icon: '🚫' },
+    { id: 'activity', label: 'Activity', icon: '📈' },
     { id: 'security', label: 'Security', icon: '🔒' },
   ];
   let activeTab = (initialTab && tabs.some(t => t.id === initialTab)) ? initialTab : 'general';
@@ -48,6 +50,8 @@
       <ServersTab />
     {:else if activeTab === 'adblock'}
       <AdblockTab />
+    {:else if activeTab === 'activity'}
+      <ActivityTab />
     {:else if activeTab === 'security'}
       <SecurityTab />
     {/if}

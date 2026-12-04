@@ -5,6 +5,7 @@
   import { countryFlagUrl } from '../../utils/country';
   import { derivedConnState, getStatusClass, getStatusLabel, getStatusBorderColor } from '../../utils/profile';
   import { buildGradient } from '../../utils/color';
+  import { openActivity } from '../../routes';
 
   import { dndzone } from 'svelte-dnd-action';
   import DeviceRow from '../devices/DeviceRow.svelte';
@@ -171,6 +172,8 @@
       </div>
       <div class="group-header-actions">
         <span class="drag-handle" title="Drag to reorder">⠿</span>
+        <button class="group-settings-btn" on:click|stopPropagation={() => openActivity('group', profile.id)}
+                title="Group activity">📈</button>
         <button class="group-settings-btn" on:click|stopPropagation={() => dispatch('edit', profile)}
                 title="Group settings">⚙</button>
       </div>

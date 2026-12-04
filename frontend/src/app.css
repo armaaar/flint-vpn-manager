@@ -77,6 +77,21 @@
   --grad-disconnected: linear-gradient(135deg, #1a1822 0%, #2a2636 50%, #383345 100%);
   --grad-novpn: linear-gradient(135deg, #181828 0%, #5a4fa8 50%, #8b80c4 100%);
   --grad-nointernet: linear-gradient(135deg, #12101a 0%, #2a2636 50%, #383345 100%);
+
+  /* Charts (features/activity). Categorical slots in this fixed order — never
+     cycled; validated (CVD + contrast) against --surface. Sequential = one hue. */
+  --chart-1: #338ced;   /* blue */
+  --chart-2: #e76624;   /* orange */
+  --chart-3: #00a888;   /* aqua */
+  --chart-4: #d28e05;   /* yellow */
+  --chart-5: #e24d8b;   /* magenta */
+  --chart-6: #0aac23;   /* green */
+  --chart-7: #9887ef;   /* violet */
+  --chart-8: #eb6263;   /* red */
+  --chart-seq: #338ced;
+  --chart-seq-weak: rgba(51,140,237,.18);
+  --chart-grid: #2a2636;
+  --chart-axis: #6b6580;
 }
 
 

@@ -4,6 +4,7 @@
   import { timeAgo, formatBytes, formatSpeed } from '../../utils/format';
   import { isOnline, isRandomMac, DEVICE_TYPES, deviceTypeLabel } from '../../utils/device';
   import { createEventDispatcher, onMount } from 'svelte';
+  import { openActivity } from '../../routes';
   export let device = null;
   const dispatch = createEventDispatcher();
 
@@ -227,6 +228,8 @@
 
     </div>
     <div class="modal-footer">
+      <button class="btn-outline activity-link" on:click={() => { const mac = device.mac; close(); openActivity('device', mac); }}
+              title="DNS lookups, connections and usage of this device">📈 Activity</button>
       <button class="btn-outline" on:click={close}>Cancel</button>
       <button class="btn-primary" on:click={save} disabled={saving}>
         {#if saving}Saving...{:else}Save{/if}
@@ -237,6 +240,7 @@
 {/if}
 
 <style>
+  .activity-link { margin-right: auto; }
   .info-grid {
     display: grid; grid-template-columns: auto 1fr; gap: 4px 14px;
     font-size: .85rem; margin-bottom: 18px; padding: 14px;

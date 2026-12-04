@@ -3,6 +3,7 @@
   import { devices, showToast } from '../../stores/app';
   import { isOnline, deviceIcon, sortDevices } from '../../utils/device';
   import { createEventDispatcher, onMount } from 'svelte';
+  import { openActivity } from '../../routes';
   import ExceptionModal from './ExceptionModal.svelte';
   import DeviceModal from '../modals/DeviceModal.svelte';
   import DeviceListItem from '../devices/DeviceListItem.svelte';
@@ -396,6 +397,8 @@
               {network.isolation ? 'Isolated' : 'Free talk'}
             </span>
             <span class="badge badge-count">{(networkDevices[network.id] || []).length} devices</span>
+            <button class="activity-btn" title="Network activity"
+                    on:click|stopPropagation={() => openActivity('network', network.id)}>📈</button>
           </div>
           <span class="chevron">{expandedZone === network.id ? '▼' : '▶'}</span>
         </div>
@@ -635,6 +638,8 @@
   .btn-back:hover { background: var(--accent-bg); }
   .loading { text-align: center; padding: 40px; color: var(--fg3); }
 
+  .activity-btn { background: none; border: none; cursor: pointer; padding: 2px 6px; border-radius: var(--radius-xs); font-size: .85rem; }
+  .activity-btn:hover { background: var(--surface2); }
   .network-card { background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 12px; overflow: hidden; }
   .network-card.disabled-net { opacity: 0.6; }
   .network-card.expanded { border-color: var(--accent); }

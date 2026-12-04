@@ -135,12 +135,25 @@ Sentry-inspired dark theme. All colors, fonts, shadows, and radii defined as CSS
 
 ## Routing
 
-Hash-based routing in `Dashboard.svelte`:
+Hash routing is parsed in one place, `lib/routes.ts` (`parseHash`, `viewHash`,
+`activityHash`, `openActivity`); `Dashboard.svelte` only renders the view:
 - `#/` or `#` → Dashboard view (group cards)
 - `#networks` → LanAccessPage
 - `#bypass` → VpnBypassPage
 - `#split-vpns` → SplitVpnPage
-- `#settings` or `#settings/{tab}` → SettingsPage
+- `#settings` or `#settings/{tab}` → SettingsPage (`#settings/activity` = capture on/off)
+- `#activity/{all|network|group|device}/{id}?range=7d` → ActivityPage
+
+## Features (`src/features/`)
+
+New UI is built per backend module in `src/features/<module>/` (Svelte 5
+runes, own `api.ts` on top of the exported `request` from `lib/api.ts`, own
+`types.ts`). See `src/features/CLAUDE.md`. `features/activity/`:
+`ActivityPage` (scope + range pickers, Overview / DNS / Connections tabs,
+30s refresh while visible), `ActivityTab` (Settings), and hand-built SVG
+charts in `components/` (`TimeSeries`, `BarList`, `ShareBar`) using the
+`--chart-*` tokens. Entry points: 📈 on group cards and network cards, and
+the Activity button in DeviceModal.
 
 ## Key Patterns
 

@@ -14,7 +14,7 @@ interface RequestOptions {
   headers?: Record<string, string>;
 }
 
-async function request<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
+export async function request<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
   const res = await fetch(BASE + path, {
     headers: { 'Content-Type': 'application/json' },
     ...opts,
