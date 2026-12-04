@@ -918,7 +918,8 @@ class RouterLanAccess:
             else:
                 self._uci.delete("route_policy.global.append_source_if")
             self._uci.commit("route_policy")
-        self._ssh.exec("sync; /etc/init.d/vpn-client restart >/dev/null 2>&1", timeout=90)
+        self._ssh.exec("sync")
+        self._service_ctl.restart("vpn-client")
         return True
 
     def _firmware_version(self) -> tuple[int, ...]:

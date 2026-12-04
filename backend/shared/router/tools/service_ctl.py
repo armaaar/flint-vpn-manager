@@ -40,7 +40,15 @@ class ServiceCtl:
         self._initd(name, "reload", background)
 
     def restart(self, name: str, background: bool = False) -> None:
-        """Restart a service."""
+        """Restart a service.
+
+        Foreground vpn-client restarts are serialised and coalesced
+        (``coordination.firewall_reload.VPN_CLIENT_RESTARTS``).
+        """
+        if name == "vpn-client" and not background:
+            from shared.router.coordination.firewall_reload import VPN_CLIENT_RESTARTS
+            VPN_CLIENT_RESTARTS.run(lambda: self._initd(name, "restart", background))
+            return
         self._initd(name, "restart", background)
 
     def start(self, name: str, background: bool = False) -> None:

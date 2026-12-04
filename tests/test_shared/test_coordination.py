@@ -295,3 +295,14 @@ class TestFirewallReloadCoalescing:
         runner.run(lambda: runs.append(1))
         runner.run(lambda: runs.append(2))
         assert runs == [1, 2]
+
+
+def test_vpn_client_restarts_go_through_the_runner(monkeypatch):
+    from shared.router.coordination import firewall_reload
+    from shared.router.tools.service_ctl import ServiceCtl
+    seen = []
+    monkeypatch.setattr(firewall_reload.VPN_CLIENT_RESTARTS, "run", lambda act: (seen.append(1), act()))
+    ssh = MagicMock(); ssh.exec.return_value = ""
+    ServiceCtl(ssh).restart("vpn-client")
+    ServiceCtl(ssh).restart("dnsmasq")
+    assert seen == [1] and ssh.exec.call_count == 2

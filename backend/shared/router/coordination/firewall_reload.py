@@ -1,4 +1,4 @@
-"""Serialised, coalescing ``/etc/init.d/firewall reload``.
+"""Serialised, coalescing ``firewall reload`` and ``vpn-client restart``.
 
 Many paths reload the firewall (≈35 call sites). Two reloads racing on the
 router interleave fw3's rebuild with our includes; a burst of them (a group
@@ -48,3 +48,8 @@ class CoalescingRunner:
 
 
 FIREWALL_RELOADS = CoalescingRunner()
+
+# ``/etc/init.d/vpn-client restart`` (re-runs rtp2.sh, 5–90s). Two in parallel
+# (seen live: a disconnect and a connect a second apart) run two rtp2.sh
+# side by side, fighting over the xtables lock and route policy rules.
+VPN_CLIENT_RESTARTS = CoalescingRunner()

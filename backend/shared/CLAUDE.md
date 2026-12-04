@@ -67,9 +67,11 @@ enforced by `.importlinter` (`tests/architecture`).
   firewall include, also run via `ChainOrder.apply()` after any runtime
   `-I <chain> 1`. Adding a new head jump? Add it to `HEADS` in the right
   place. `Uci.ensure_firewall_include` keeps `fvpn_chain_order` last.
-- **Firewall reloads**: `ServiceCtl.reload("firewall")` is serialised and
-  coalesced (`coordination.firewall_reload`) — prefer it over a raw
-  `/etc/init.d/firewall reload` in an exec string.
+- **Firewall reloads / vpn-client restarts**: `ServiceCtl.reload("firewall")`
+  and `ServiceCtl.restart("vpn-client")` are serialised and coalesced
+  (`coordination.firewall_reload`) — never put a raw `/etc/init.d/vpn-client
+  restart` in an exec string (two in parallel run two `rtp2.sh` side by side,
+  fighting over the xtables lock — seen live on a quick disconnect+connect).
 
 ## Router shell rules that bit us (all modules)
 

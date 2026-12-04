@@ -770,11 +770,12 @@ class TestSyncVpnSourceIfs:
         ssh.exec.side_effect = lambda cmd, *a, **k: "\n".join(existing) if cmd.startswith("ubus list") else ""
         return lan
 
-    def test_adds_app_networks_and_drops_stale(self, lan, uci, ssh):
+    def test_adds_app_networks_and_drops_stale(self, lan, uci, ssh, service_ctl):
         self._lan(lan, uci, ssh, "iot", ["lan", "guest", "fvpn_iot", "fvpn_work"])
         assert lan.sync_vpn_source_ifs(["fvpn_iot", "fvpn_work"]) is True
         uci.set.assert_called_with("route_policy.global.append_source_if", "fvpn_iot fvpn_work")
-        assert any("vpn-client restart" in c.args[0] for c in ssh.exec.call_args_list)
+        # through ServiceCtl, so it is serialised with every other vpn-client restart
+        service_ctl.restart.assert_called_once_with("vpn-client")
 
     def test_noop_when_already_in_sync(self, lan, uci, ssh):
         self._lan(lan, uci, ssh, "fvpn_iot fvpn_work", ["fvpn_iot", "fvpn_work"])
