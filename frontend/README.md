@@ -10,11 +10,10 @@ See the top-level [README](../README.md) for the full project overview, installa
 src/
   App.svelte                 Router + top-level layout
   app.css                    Design tokens (consume via var(--token-name))
-  lib/
-    api.js                   fetch wrapper (throws on !res.ok)
-    stores/                  Svelte stores + SSE handler
-    device-utils.js, format.js, country.js, emojiData.js
-  components/                Dashboard, GroupCard, ServerPicker, DeviceModal, …
+  screens/                   Dashboard shell, setup + unlock screens
+  lib/                       api.ts, stores/, utils/, routes.ts, types.ts
+    ui/                      Reusable building blocks (Toast, pickers, tooltip)
+  features/<module>/         UI per backend module (vpn_routing, devices, lan_access, …)
   __tests__/                 Vitest unit tests
 e2e/                         Playwright E2E specs (require backend on :5000)
 ```

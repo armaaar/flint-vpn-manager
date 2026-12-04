@@ -1,6 +1,6 @@
 <script>
-  import { api } from '../../api';
-  import { showToast } from '../../stores/app';
+  import { api } from '../../lib/api';
+  import { showToast } from '../../lib/stores/app';
   import { createEventDispatcher } from 'svelte';
 
   export let visible = false;

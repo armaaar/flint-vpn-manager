@@ -10,8 +10,8 @@ vi.mock('../lib/api', () => ({
   },
 }));
 import { api } from '../lib/api';
-import SplitVpnConnectModal from '../lib/components/splitvpn/SplitVpnConnectModal.svelte';
-import SplitVpnModal from '../lib/components/splitvpn/SplitVpnModal.svelte';
+import SplitVpnConnectModal from '../features/split_vpn/SplitVpnConnectModal.svelte';
+import SplitVpnModal from '../features/split_vpn/SplitVpnModal.svelte';
 
 const VPN = {
   id: 'sv_1', type: 'barracuda', slot: 0, name: 'Work', server: 'vpn.corp.com', port: 691,

@@ -16,7 +16,7 @@ Code: module `backend/modules/split_vpn/` (rules in its `CLAUDE.md`):
 `adapters/outbound/router_split_vpn.py` (router side, pure builders are
 unit-tested), `application/service.py`, `domain/` (settings, records, TOTP,
 constants), `adapters/inbound/{http,mcp_tools}.py`;
-UI in `frontend/src/lib/components/splitvpn/`.
+UI in `frontend/src/features/split_vpn/`.
 
 ## Why it looks like this
 

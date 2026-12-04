@@ -1,7 +1,7 @@
 /** Device-related utility functions and constants. */
 
 import { parseUTC } from './format';
-import type { Device } from './types';
+import type { Device } from '../types';
 
 export function isOnline(d: Device): boolean {
   // Use router's online status (source of truth) if available

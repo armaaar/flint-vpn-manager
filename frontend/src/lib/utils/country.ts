@@ -1,6 +1,6 @@
 /** Country code, flag, and name utility functions. */
 
-import type { ServerInfo } from './types';
+import type { ServerInfo } from '../types';
 
 const FLAG_OVERRIDES: Record<string, string> = { 'UK': 'GB' };
 

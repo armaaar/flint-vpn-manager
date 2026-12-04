@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-  import { api } from '../../api';
-  import type { SplitVpn, SplitVpnConnectResult } from '../../types';
+  import { api } from '../../lib/api';
+  import type { SplitVpn, SplitVpnConnectResult } from '../../lib/types';
 
   export let vpn: SplitVpn;
   /** true → ask for a one-time code; false → the backend generates it from the stored TOTP secret. */

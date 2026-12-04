@@ -1,12 +1,12 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
-  import { api } from '../../api';
-  import type { Device, Profile, SplitVpn, SplitVpnType } from '../../types';
+  import { api } from '../../lib/api';
+  import type { Device, Profile, SplitVpn, SplitVpnType } from '../../lib/types';
   import {
     SPLIT_VPN_TYPES, SPLIT_VPN_TYPE_LABELS, SPLIT_VPN_TUNNEL_MODES, SPLIT_VPN_MIN_GRACE_MIN, SPLIT_VPN_MAX_GRACE_MIN,
     initialSplitVpnForm, buildSplitVpnPayload, splitVpnEligibleGroups, settingSecret,
     parseGraceMinutes, deviceName, splitVpnDefaultPort, portForTypeChange, normalizeCertSha256,
-  } from '../../utils/splitVpn';
+  } from '../../lib/utils/splitVpn';
 
   export let vpn: SplitVpn | null = null;
   export let profiles: Profile[] = [];

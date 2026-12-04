@@ -1,11 +1,11 @@
 <script>
-  import { devices, profiles, showToast, movingDevices, smartProtocolStatus, reloadData } from '../../stores/app';
-  import { api } from '../../api';
-  import { isOnline, deviceIcon, sortDevices } from '../../utils/device';
-  import { countryFlagUrl } from '../../utils/country';
-  import { derivedConnState, getStatusClass, getStatusLabel, getStatusBorderColor } from '../../utils/profile';
-  import { buildGradient } from '../../utils/color';
-  import { openActivity } from '../../routes';
+  import { devices, profiles, showToast, movingDevices, smartProtocolStatus, reloadData } from '../../lib/stores/app';
+  import { api } from '../../lib/api';
+  import { isOnline, deviceIcon, sortDevices } from '../../lib/utils/device';
+  import { countryFlagUrl } from '../../lib/utils/country';
+  import { derivedConnState, getStatusClass, getStatusLabel, getStatusBorderColor } from '../../lib/utils/profile';
+  import { buildGradient } from '../../lib/utils/color';
+  import { openActivity } from '../../lib/routes';
 
   import { dndzone } from 'svelte-dnd-action';
   import DeviceRow from '../devices/DeviceRow.svelte';

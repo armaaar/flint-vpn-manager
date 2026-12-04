@@ -3,15 +3,15 @@
   import { api } from '../lib/api';
   import { deviceIcon, isRandomMac, isOnline, sortDevices } from '../lib/utils/device';
   import { dndzone } from 'svelte-dnd-action';
-  import GroupCard from '../lib/components/groups/GroupCard.svelte';
-  import DeviceModal from '../lib/components/modals/DeviceModal.svelte';
-  import GroupModal from '../lib/components/groups/GroupModal.svelte';
-  import ServerPicker from '../lib/components/server/ServerPicker.svelte';
-  import SettingsPage from '../lib/components/settings/SettingsPage.svelte';
-  import LanAccessPage from '../lib/components/lan/LanAccessPage.svelte';
-  import VpnBypassPage from '../lib/components/bypass/VpnBypassPage.svelte';
-  import SplitVpnPage from '../lib/components/splitvpn/SplitVpnPage.svelte';
-  import LogsModal from '../lib/components/modals/LogsModal.svelte';
+  import GroupCard from '../features/vpn_routing/GroupCard.svelte';
+  import DeviceModal from '../features/devices/DeviceModal.svelte';
+  import GroupModal from '../features/vpn_routing/GroupModal.svelte';
+  import ServerPicker from '../features/vpn_routing/ServerPicker.svelte';
+  import SettingsPage from '../features/system/SettingsPage.svelte';
+  import LanAccessPage from '../features/lan_access/LanAccessPage.svelte';
+  import VpnBypassPage from '../features/vpn_bypass/VpnBypassPage.svelte';
+  import SplitVpnPage from '../features/split_vpn/SplitVpnPage.svelte';
+  import LogsModal from '../features/system/LogsModal.svelte';
   import ActivityPage from '../features/activity/ActivityPage.svelte';
   import { parseHash, viewHash, DEFAULT_RANGE } from '../lib/routes';
 

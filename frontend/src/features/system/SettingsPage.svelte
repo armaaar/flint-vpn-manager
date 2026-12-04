@@ -1,10 +1,10 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import GeneralTab from './GeneralTab.svelte';
-  import ServersTab from './ServersTab.svelte';
-  import AdblockTab from './AdblockTab.svelte';
+  import ServersTab from '../vpn_routing/ServersTab.svelte';
+  import AdblockTab from '../dns_filtering/AdblockTab.svelte';
   import SecurityTab from './SecurityTab.svelte';
-  import ActivityTab from '../../../features/activity/ActivityTab.svelte';
+  import ActivityTab from '../activity/ActivityTab.svelte';
 
   const dispatch = createEventDispatcher();
 

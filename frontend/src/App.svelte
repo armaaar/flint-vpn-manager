@@ -5,7 +5,7 @@
   import SetupScreen from './screens/SetupScreen.svelte';
   import UnlockScreen from './screens/UnlockScreen.svelte';
   import Dashboard from './screens/Dashboard.svelte';
-  import Toast from './lib/components/ui/Toast.svelte';
+  import Toast from './lib/ui/Toast.svelte';
 
   onMount(async () => {
     const status = await api.getStatus();

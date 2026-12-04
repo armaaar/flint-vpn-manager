@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
-  import type { BypassException, BypassPreset, BypassRule, BypassRuleBlock, Profile, Device } from '../../types';
+  import type { BypassException, BypassPreset, BypassRule, BypassRuleBlock, Profile, Device } from '../../lib/types';
   import DeviceListItem from '../devices/DeviceListItem.svelte';
 
   export let exception: BypassException | null = null;

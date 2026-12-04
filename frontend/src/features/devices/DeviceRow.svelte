@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { deviceIcon, isOnline, isStale, isRandomMac } from '../../utils/device';
-  import { timeAgo, formatSpeed } from '../../utils/format';
-  import { movingDevices } from '../../stores/app';
+  import { deviceIcon, isOnline, isStale, isRandomMac } from '../../lib/utils/device';
+  import { timeAgo, formatSpeed } from '../../lib/utils/format';
+  import { movingDevices } from '../../lib/stores/app';
   import { createEventDispatcher } from 'svelte';
-  import type { Device } from '../../types';
+  import type { Device } from '../../lib/types';
 
   export let device: Device;
   const dispatch = createEventDispatcher();

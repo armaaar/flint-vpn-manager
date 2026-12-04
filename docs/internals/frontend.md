@@ -32,47 +32,50 @@ src/
 │   │   ├── profile.ts                   # derivedConnState, getStatusClass/Label/BorderColor
 │   │   └── index.ts                     # Barrel re-export for backward compatibility
 │   │
-│   └── components/
-│       ├── ui/                          # Reusable building blocks
-│       │   ├── HelpTooltip.svelte       # Info popover (hover/click, auto-position)
-│       │   ├── Toast.svelte             # Notification toast (driven by toastMessage store)
-│       │   ├── EmojiPicker.svelte       # Categorized emoji grid with search
-│       │   └── ColorPicker.svelte       # Color palette + custom hex input
-│       │
-│       ├── devices/
-│       │   └── DeviceRow.svelte         # Device list item: icon, name, online dot, speed
-│       │
-│       ├── groups/
-│       │   ├── GroupCard.svelte         # Profile card: gradient header, server, connect/disconnect, DnD devices
-│       │   └── GroupModal.svelte        # Create/edit profile: type, protocol, VPN options, name, icon, color
-│       │
-│       ├── server/
-│       │   └── ServerPicker.svelte      # 3-level server browser: Country → City → Server
-│       │
-│       ├── settings/
-│       │   ├── SettingsPage.svelte      # Tab shell (~75 lines, routes to tab components)
-│       │   ├── GeneralTab.svelte        # Router IP, alternative routing
-│       │   ├── ServersTab.svelte        # Auto-optimize, server preferences
-│       │   ├── AdblockTab.svelte        # Blocklist presets, custom URLs/domains, domain viewer
-│       │   └── SecurityTab.svelte       # Update credentials, change master password
-│       │
-│       ├── lan/
-│       │   ├── LanAccessPage.svelte     # Network cards, WiFi settings, access rules, exceptions
-│       │   └── ExceptionModal.svelte    # LAN access exception editor
-│       │
-│       ├── bypass/
-│       │   ├── VpnBypassPage.svelte     # VPN bypass exceptions: list, presets, dnsmasq status
-│       │   └── BypassExceptionModal.svelte # Create/edit bypass exception (preset picker, scope, rules)
-│       │
-│       ├── splitvpn/
-│       │   ├── SplitVpnPage.svelte      # Split VPNs (third-party VPN for selected groups/destinations): list, per-type runtime banners
-│       │   ├── SplitVpnModal.svelte     # Create/edit: type (create only), server, credentials + TOTP secret (master pw), groups, domains/CIDRs
-│       │   ├── SplitVpnConnectModal.svelte # Connect progress (auto TOTP or manual code), error + client log tail
-│       │   └── SplitVpnLogModal.svelte  # Client connect log viewer
-│       │
-│       └── modals/
-│           ├── DeviceModal.svelte       # Device detail: label, type, group assignment
-│           └── LogsModal.svelte         # Log viewer with tabs (app.log, error.log, access.log)
+│   ├── routes.ts                        # Hash routing: parse + build (#activity/..., #settings/...)
+│   │
+│   └── ui/                              # Reusable building blocks (no feature knowledge)
+│       ├── HelpTooltip.svelte           # Info popover (hover/click, auto-position)
+│       ├── Toast.svelte                 # Notification toast (driven by toastMessage store)
+│       ├── EmojiPicker.svelte           # Categorized emoji grid with search
+│       └── ColorPicker.svelte           # Color palette + custom hex input
+│
+├── features/                            # One folder per backend module (backend/modules/<name>)
+│   ├── system/
+│   │   ├── SettingsPage.svelte          # Tab shell (routes to every module's tab)
+│   │   ├── GeneralTab.svelte            # Router IP, alternative routing, global IPv6
+│   │   ├── SecurityTab.svelte           # Update credentials, change master password
+│   │   └── LogsModal.svelte             # Log viewer with tabs (app.log, error.log, access.log)
+│   │
+│   ├── devices/
+│   │   ├── DeviceRow.svelte             # Device list item: icon, name, online dot, speed
+│   │   ├── DeviceListItem.svelte        # Compact device row used by LAN / bypass pickers
+│   │   └── DeviceModal.svelte           # Device detail: label, type, group assignment, reserved IP
+│   │
+│   ├── vpn_routing/
+│   │   ├── GroupCard.svelte             # Group card: gradient header, server, connect/disconnect, DnD devices
+│   │   ├── GroupModal.svelte            # Create/edit group: type, protocol, VPN options, name, icon, color
+│   │   ├── ServerPicker.svelte          # 3-level server browser: Country → City → Server
+│   │   └── ServersTab.svelte            # Settings tab: auto-optimize, server preferences
+│   │
+│   ├── lan_access/
+│   │   ├── LanAccessPage.svelte         # Network cards, WiFi settings, access rules, exceptions
+│   │   └── ExceptionModal.svelte        # LAN access exception editor
+│   │
+│   ├── dns_filtering/
+│   │   └── AdblockTab.svelte            # Blocklist presets, custom URLs/domains, domain viewer
+│   │
+│   ├── vpn_bypass/
+│   │   ├── VpnBypassPage.svelte         # VPN bypass exceptions: list, presets, dnsmasq status
+│   │   └── BypassExceptionModal.svelte  # Create/edit bypass exception (preset picker, scope, rules)
+│   │
+│   ├── split_vpn/
+│   │   ├── SplitVpnPage.svelte          # Split VPNs: list, per-type runtime banners
+│   │   ├── SplitVpnModal.svelte         # Create/edit: type, server, credentials + TOTP secret, groups, domains/CIDRs
+│   │   ├── SplitVpnConnectModal.svelte  # Connect progress (auto TOTP or manual code), error + client log tail
+│   │   └── SplitVpnLogModal.svelte      # Client connect log viewer
+│   │
+│   └── activity/                        # Activity page, Settings tab, api.ts/types.ts/format.ts, SVG charts
 │
 ├── __tests__/                           # Vitest unit tests
 │   ├── api.test.js                      # API client wrapper tests

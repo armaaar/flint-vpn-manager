@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { toastMessage } from '../../stores/app';
+  import { toastMessage } from '../stores/app';
 </script>
 
 {#if $toastMessage}

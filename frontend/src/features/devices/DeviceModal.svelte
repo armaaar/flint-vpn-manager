@@ -1,10 +1,10 @@
 <script>
-  import { api } from '../../api';
-  import { profiles, showToast } from '../../stores/app';
-  import { timeAgo, formatBytes, formatSpeed } from '../../utils/format';
-  import { isOnline, isRandomMac, DEVICE_TYPES, deviceTypeLabel } from '../../utils/device';
+  import { api } from '../../lib/api';
+  import { profiles, showToast } from '../../lib/stores/app';
+  import { timeAgo, formatBytes, formatSpeed } from '../../lib/utils/format';
+  import { isOnline, isRandomMac, DEVICE_TYPES, deviceTypeLabel } from '../../lib/utils/device';
   import { createEventDispatcher, onMount } from 'svelte';
-  import { openActivity } from '../../routes';
+  import { openActivity } from '../../lib/routes';
   export let device = null;
   const dispatch = createEventDispatcher();
 

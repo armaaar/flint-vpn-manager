@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { api } from '../../api';
-  import { profiles, devices, showToast } from '../../stores/app';
+  import { api } from '../../lib/api';
+  import { profiles, devices, showToast } from '../../lib/stores/app';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import type { SplitVpn, SplitVpnOverview, SplitVpnConnectResult, SplitVpnRuntime, SplitVpnType, Profile } from '../../types';
-  import { timeAgo } from '../../utils/format';
+  import type { SplitVpn, SplitVpnOverview, SplitVpnConnectResult, SplitVpnRuntime, SplitVpnType, Profile } from '../../lib/types';
+  import { timeAgo } from '../../lib/utils/format';
   import {
     unixToIso, splitVpnAutoStatus, splitVpnType, splitVpnDefaultPort, splitVpnRuntimeTypesToShow,
     SPLIT_VPN_TYPE_LABELS, SPLIT_VPN_TYPE_SHORT_LABELS,
-  } from '../../utils/splitVpn';
+  } from '../../lib/utils/splitVpn';
   import SplitVpnModal from './SplitVpnModal.svelte';
   import SplitVpnConnectModal from './SplitVpnConnectModal.svelte';
   import SplitVpnLogModal from './SplitVpnLogModal.svelte';

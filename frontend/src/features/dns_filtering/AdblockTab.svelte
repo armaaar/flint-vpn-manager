@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { api } from '../../api';
-  import { showToast } from '../../stores/app';
+  import { api } from '../../lib/api';
+  import { showToast } from '../../lib/stores/app';
   import { onMount } from 'svelte';
 
   let blocklistSources: string[] = [];

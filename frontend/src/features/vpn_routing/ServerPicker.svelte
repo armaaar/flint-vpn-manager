@@ -1,8 +1,8 @@
 <script>
-  import { api } from '../../api';
-  import { profiles, showToast } from '../../stores/app';
-  import { loadBarColor } from '../../utils/format';
-  import { countryFlagUrl, countryName } from '../../utils/country';
+  import { api } from '../../lib/api';
+  import { profiles, showToast } from '../../lib/stores/app';
+  import { loadBarColor } from '../../lib/utils/format';
+  import { countryFlagUrl, countryName } from '../../lib/utils/country';
   import { createEventDispatcher } from 'svelte';
 
   export let profileId = null;

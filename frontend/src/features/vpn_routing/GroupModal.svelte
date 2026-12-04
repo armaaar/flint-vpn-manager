@@ -1,9 +1,9 @@
 <script>
-  import { api } from '../../api';
-  import { profiles, showToast } from '../../stores/app';
-  import EmojiPicker from '../ui/EmojiPicker.svelte';
-  import ColorPicker from '../ui/ColorPicker.svelte';
-  import HelpTooltip from '../ui/HelpTooltip.svelte';
+  import { api } from '../../lib/api';
+  import { profiles, showToast } from '../../lib/stores/app';
+  import EmojiPicker from '../../lib/ui/EmojiPicker.svelte';
+  import ColorPicker from '../../lib/ui/ColorPicker.svelte';
+  import HelpTooltip from '../../lib/ui/HelpTooltip.svelte';
   import { createEventDispatcher } from 'svelte';
 
   /** For create mode: controls visibility. */

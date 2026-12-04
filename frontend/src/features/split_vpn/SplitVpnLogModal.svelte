@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onMount, tick } from 'svelte';
-  import { api } from '../../api';
-  import type { SplitVpn } from '../../types';
+  import { api } from '../../lib/api';
+  import type { SplitVpn } from '../../lib/types';
 
   export let vpn: SplitVpn;
 

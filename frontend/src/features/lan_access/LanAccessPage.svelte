@@ -1,11 +1,11 @@
 <script>
-  import { api } from '../../api';
-  import { devices, showToast } from '../../stores/app';
-  import { isOnline, deviceIcon, sortDevices } from '../../utils/device';
+  import { api } from '../../lib/api';
+  import { devices, showToast } from '../../lib/stores/app';
+  import { isOnline, deviceIcon, sortDevices } from '../../lib/utils/device';
   import { createEventDispatcher, onMount } from 'svelte';
-  import { openActivity } from '../../routes';
+  import { openActivity } from '../../lib/routes';
   import ExceptionModal from './ExceptionModal.svelte';
-  import DeviceModal from '../modals/DeviceModal.svelte';
+  import DeviceModal from '../devices/DeviceModal.svelte';
   import DeviceListItem from '../devices/DeviceListItem.svelte';
 
   const dispatch = createEventDispatcher();

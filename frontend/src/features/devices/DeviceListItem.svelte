@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { Device } from '../../types';
-  import { deviceIcon, isOnline } from '../../utils/device';
+  import type { Device } from '../../lib/types';
+  import { deviceIcon, isOnline } from '../../lib/utils/device';
 
   export let device: Device;
   export let showIp = false;

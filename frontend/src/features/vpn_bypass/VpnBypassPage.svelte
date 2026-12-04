@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { api } from '../../api';
-  import { profiles, devices, showToast } from '../../stores/app';
+  import { api } from '../../lib/api';
+  import { profiles, devices, showToast } from '../../lib/stores/app';
   import { createEventDispatcher, onMount } from 'svelte';
   import BypassExceptionModal from './BypassExceptionModal.svelte';
-  import type { BypassOverview, BypassException, BypassPreset, Device } from '../../types';
+  import type { BypassOverview, BypassException, BypassPreset, Device } from '../../lib/types';
   import DeviceListItem from '../devices/DeviceListItem.svelte';
-  import DeviceModal from '../modals/DeviceModal.svelte';
+  import DeviceModal from '../devices/DeviceModal.svelte';
 
   const dispatch = createEventDispatcher();
 
