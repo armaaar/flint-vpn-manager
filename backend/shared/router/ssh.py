@@ -18,6 +18,7 @@ mid-write can never leave a half file that dnsmasq loads) and is then
 import os
 import posixpath
 import shlex
+import socket
 import subprocess
 import tempfile
 import threading
@@ -26,6 +27,9 @@ from typing import Optional
 import paramiko
 
 from shared.router.guard import CommandGuard
+
+# Seconds without output before a sent command is abandoned (never re-sent).
+LONG_COMMAND_IDLE = 900
 
 # Dropbear drops large stdin pipes; files at/above this go via scp.
 _SCP_THRESHOLD = 1_000_000
@@ -126,12 +130,29 @@ class RouterSsh:
     # ── Exec ─────────────────────────────────────────────────────────────
 
     def _run(self, command: str, timeout: int, stdin_data: Optional[bytes] = None):
-        """Run once with one reconnect retry. Returns (exit_code, stdout, stderr) bytes."""
+        """Run a command. Returns (exit_code, stdout, stderr) bytes.
+
+        Retries once **only if the channel never opened** (stale connection,
+        command not sent). Once sent, a command is never re-sent: a retry of
+        e.g. ``vpn-client restart`` would run it twice.
+
+        Once sent, we wait for the command to finish like the legacy
+        transport did (``vpn-client restart`` takes 90s+ and callers pass the
+        default 30). ``timeout`` only bounds opening the channel; reads give
+        up after ``max(timeout, LONG_COMMAND_IDLE)`` seconds without output.
+        """
         for attempt in range(2):
             self.connect()
             client = self._client
             try:
                 stdin, stdout, stderr = client.exec_command(command, timeout=timeout)
+            except (ConnectionResetError, EOFError, paramiko.SSHException, OSError) as e:
+                self._drop_client(client)
+                if attempt == 0:
+                    continue
+                raise RuntimeError(f"SSH connection lost: {e}") from e
+            try:
+                stdout.channel.settimeout(max(timeout, LONG_COMMAND_IDLE))
                 if stdin_data is not None:
                     stdout.channel.sendall(stdin_data)
                     stdout.channel.shutdown_write()
@@ -139,11 +160,13 @@ class RouterSsh:
                 err = stderr.read()
                 code = stdout.channel.recv_exit_status()
                 return code, out, err
+            except socket.timeout as e:
+                raise RuntimeError(
+                    f"Command produced nothing for {max(timeout, LONG_COMMAND_IDLE)}s "
+                    f"(not retried): {command[:80]}") from e
             except (ConnectionResetError, EOFError, paramiko.SSHException, OSError) as e:
                 self._drop_client(client)
-                if attempt == 0:
-                    continue
-                raise RuntimeError(f"SSH connection lost: {e}") from e
+                raise RuntimeError(f"SSH connection lost mid-command (not retried): {e}") from e
 
     def exec(self, command: str, timeout: int = 30, *, allow_unsafe: tuple[str, ...] = ()) -> str:
         """Execute a command and return stripped stdout.

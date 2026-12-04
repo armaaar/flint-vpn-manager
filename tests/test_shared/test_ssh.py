@@ -110,3 +110,31 @@ def test_connect_is_noop_when_alive(ssh, monkeypatch):
     monkeypatch.setattr(paramiko, "SSHClient", called)
     ssh.connect()
     called.assert_not_called()
+
+
+def test_timeout_after_send_is_not_retried(ssh):
+    """A slow command (vpn-client restart) must never be sent twice."""
+    import socket
+    _, stdout, stderr = _channel()
+    stdout.read.side_effect = socket.timeout()
+    ssh._client.exec_command.return_value = (MagicMock(), stdout, stderr)
+    with pytest.raises(RuntimeError, match="not retried"):
+        ssh.exec("/etc/init.d/vpn-client restart")
+    assert ssh._client.exec_command.call_count == 1
+
+
+def test_connection_lost_after_send_is_not_retried(ssh):
+    _, stdout, stderr = _channel()
+    stdout.read.side_effect = EOFError()
+    client = ssh._client
+    client.exec_command.return_value = (MagicMock(), stdout, stderr)
+    with pytest.raises(RuntimeError, match="mid-command"):
+        ssh.exec("uci commit firewall")
+    assert client.exec_command.call_count == 1
+
+
+def test_sent_command_waits_past_caller_timeout(ssh):
+    _, stdout, stderr = _channel(b"done")
+    ssh._client.exec_command.return_value = (MagicMock(), stdout, stderr)
+    assert ssh.exec("/etc/init.d/vpn-client restart", timeout=30) == "done"
+    stdout.channel.settimeout.assert_called_once_with(900)
