@@ -473,7 +473,7 @@ class SplitVpnService:
         """Rebuild host routing + DNS for all enabled split VPNs. Called on
         unlock and after every change. Applied whether or not the tunnel is
         up: marked traffic fails closed (blackhole) while it's down."""
-        from services.vpn_bypass_service import build_group_ipset_map
+        from services.group_ipsets import build_group_ipset_map
 
         vpns = [v for v in self._vpns() if v.get("enabled") and v.get("group_ids")]
         if not vpns:

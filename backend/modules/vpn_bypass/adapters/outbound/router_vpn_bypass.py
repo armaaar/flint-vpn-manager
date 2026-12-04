@@ -15,26 +15,26 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from consts import (
-    BYPASS_CHAIN,
-    BYPASS_DNSMASQ_CONF,
-    BYPASS_IPSET_PREFIX,
-    BYPASS_MARK,
-    BYPASS_MASK,
-    BYPASS_PRIORITY,
-    BYPASS_SCRIPT_PATH,
-    BYPASS_TABLE,
-)
 from shared.router.coordination.chain_order import ChainOrder
 from shared.router.coordination.uci_lock import uci_atomic
 
+# Router artifacts owned by this module
+BYPASS_MARK = "0x8000"
+BYPASS_MASK = "0xf000"
+BYPASS_TABLE = 1008
+BYPASS_PRIORITY = 100
+BYPASS_CHAIN = "FVPN_BYPASS"
+BYPASS_IPSET_PREFIX = "fvpn_byp_"
+BYPASS_SCRIPT_PATH = "/etc/fvpn/vpn_bypass.sh"
+BYPASS_DNSMASQ_CONF = "/tmp/dnsmasq.d/fvpn_bypass.conf"
+
 if TYPE_CHECKING:
-    from router.tools.iptables import Ip6tables, Iptables
-    from router.tools.ipset import Ipset
-    from router.tools.iproute import Iproute
-    from router.tools.uci import Uci
-    from router.tools.service_ctl import ServiceCtl
-    from router.tools import SshExecutor
+    from shared.router.tools.iptables import Ip6tables, Iptables
+    from shared.router.tools.ipset import Ipset
+    from shared.router.tools.iproute import Iproute
+    from shared.router.tools.uci import Uci
+    from shared.router.tools.service_ctl import ServiceCtl
+    from shared.router.tools import SshExecutor
 
 # Validation patterns
 _SAFE_CIDR_RE = re.compile(

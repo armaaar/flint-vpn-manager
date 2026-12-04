@@ -2,6 +2,7 @@
 
 import time
 
+from shared.events import GroupDeleted, bus
 from flask import Blueprint, request, jsonify
 
 import persistence.secrets_manager as sm
@@ -104,11 +105,8 @@ def api_delete_profile(profile_id):
     """Delete a profile and tear down its tunnel if VPN."""
     try:
         get_service().delete_profile(profile_id)
-        # Disable any bypass exceptions scoped to the deleted group
-        try:
-            _registry.get_bypass_service().on_group_deleted(profile_id)
-        except Exception:
-            pass
+        # Modules react (VPN bypass drops the group from scoped exceptions, …)
+        bus.publish(GroupDeleted(profile_id))
         try:
             _registry.get_split_vpn_service().on_group_deleted(profile_id)
         except Exception:

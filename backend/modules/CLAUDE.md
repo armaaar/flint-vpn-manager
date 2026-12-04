@@ -55,4 +55,5 @@ modules/<name>/
 | Module | Status |
 |---|---|
 | `activity` | new — per-device DNS / connection / usage history (DuckDB) |
-| `vpn_bypass`, `lan_access`, `dns_filtering`, `split_vpn`, `devices`, `vpn_routing` | still legacy (`services/`, `router/facades/`, `routes/`); migrate one per commit, smallest first |
+| `vpn_bypass` | migrated — bypass exceptions + presets; reacts to `GroupDeleted` |
+| `lan_access`, `dns_filtering`, `split_vpn`, `devices`, `vpn_routing` | still legacy (`services/`, `router/facades/`, `routes/`); migrate one per commit, smallest first |

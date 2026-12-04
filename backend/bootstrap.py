@@ -59,7 +59,8 @@ def configure_logging() -> None:
 def build_modules() -> list:
     """Construct every bounded-context module. Order = unlock order."""
     from modules.activity.module import ActivityModule
-    return [ActivityModule(DATA_DIR)]
+    from modules.vpn_bypass.module import VpnBypassModule
+    return [VpnBypassModule(), ActivityModule(DATA_DIR)]
 
 
 def legacy_blueprints() -> list:
@@ -72,9 +73,8 @@ def legacy_blueprints() -> list:
     from routes.settings import settings_bp
     from routes.split_vpn import split_vpn_bp
     from routes.stream import stream_bp
-    from routes.vpn_bypass import bypass_bp
     return [auth_bp, profiles_bp, devices_bp, lan_bp, settings_bp, stream_bp,
-            logs_bp, bypass_bp, split_vpn_bp]
+            logs_bp, split_vpn_bp]
 
 
 def register_modules(app: Flask, registry) -> list:

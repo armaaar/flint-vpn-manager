@@ -4,7 +4,7 @@ The backend is a **modular monolith** in transition
 ([ADR 0001](../adr/0001-modular-monolith-hexagonal.md)):
 
 - `modules/<name>/` — bounded-context modules, hexagonal inside (domain /
-  application + ports / adapters). Today: `activity`. Rules:
+  application + ports / adapters). Today: `activity`, `vpn_bypass`. Rules:
   [backend/modules/CLAUDE.md](../../backend/modules/CLAUDE.md).
 - `shared/` — the shared kernel: SSH transport + `CommandGuard`, generic CLI
   tools, router-resource coordinators, `Module` protocol, `BackgroundJob`.
@@ -47,6 +47,7 @@ backend/
 │       └── coordination/           # one owner per shared resource: uci_lock, tunnel_ids, dnsmasq
 │
 ├── modules/                        # Bounded contexts (see backend/modules/CLAUDE.md)
+│   ├── vpn_bypass/                 # VPN bypass exceptions (FVPN_BYPASS chain, table 1008, presets)
 │   └── activity/                   # per-device DNS / connection / usage history (DuckDB)
 │       ├── module.py               # public API + wiring (ActivityModule)
 │       ├── domain/                 # pure parsers, attribution, ingest
@@ -63,7 +64,6 @@ backend/
 │   ├── settings.py                 # /api/settings/*, server prefs, adblock, credentials
 │   ├── stream.py                   # /api/stream — SSE live updates (10s tick)
 │   ├── logs.py                     # /api/logs — log file listing, reading, clearing
-│   └── vpn_bypass.py              # /api/vpn-bypass — bypass exception CRUD, presets
 │
 ├── router/                         # Everything that talks to the router via SSH
 │   ├── api.py                      # SSH transport + lazy facade/tool hub (~270 lines)
@@ -89,7 +89,6 @@ backend/
 │       ├── proton_wg.py            # Userspace WG TCP/TLS full lifecycle
 │       ├── adblock.py              # DNS blocking via addn-hosts injection into per-tunnel dnsmasq
 │       ├── lan_access.py           # Network CRUD, zone forwarding, device exceptions
-│       └── vpn_bypass.py           # VPN bypass exceptions (iptables, ipset, dnsmasq, routing table)
 │
 ├── services/                       # Business logic orchestrators (no SSH, no Flask)
 │   ├── vpn_service.py              # Top-level facade: composes ProfileService + DeviceService + sync
@@ -99,7 +98,6 @@ backend/
 │   ├── adblock_service.py          # Blocklist download and merge
 │   ├── device_service.py           # Device discovery, assignment, labeling, caching
 │   ├── lan_access_service.py       # LAN network management + config.json persistence
-│   └── vpn_bypass_service.py       # VPN bypass exception CRUD + router application
 │
 ├── proton_vpn/                     # ProtonVPN API integration
 │   ├── api.py                      # Login, server list, WG/OVPN config generation
@@ -133,7 +131,6 @@ backend/
         ├── settings.py              # get, update, location, vpn-status
         ├── adblock.py               # get, update, force-update, search
         ├── lan_access.py            # networks, rules, isolation, IPv6, exceptions
-        ├── vpn_bypass.py            # list, add, toggle, remove bypass exceptions
         └── logs.py                  # list, read, clear
 ```
 
@@ -212,7 +209,6 @@ Eight blueprints, one per route domain. Each imports shared helpers from `routes
 | `settings.py` | 12 | App settings, server prefs, adblock, credentials |
 | `stream.py` | 1 | SSE live updates (10s tick: health, devices, smart protocol) |
 | `logs.py` | 3 | Log file listing, reading, clearing |
-| `vpn_bypass.py` | 8 | VPN bypass exception CRUD, custom presets, dnsmasq-full install |
 
 ### `services/` — Business Logic
 

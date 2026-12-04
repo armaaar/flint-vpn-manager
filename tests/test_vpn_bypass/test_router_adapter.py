@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from router.facades.vpn_bypass import RouterVpnBypass
+from modules.vpn_bypass.adapters.outbound.router_vpn_bypass import RouterVpnBypass
 
 
 @pytest.fixture
@@ -323,7 +323,7 @@ class TestValidation:
 def test_unchanged_domain_config_does_not_restart_dnsmasq():
     """apply_all runs on every unlock; restarting dnsmasq blips DNS for everyone."""
     from unittest.mock import MagicMock
-    from router.facades.vpn_bypass import RouterVpnBypass
+    from modules.vpn_bypass.adapters.outbound.router_vpn_bypass import RouterVpnBypass
     ssh = MagicMock()
     ssh.exec.return_value = ""
     exc = [{"id": "byp_1", "enabled": True, "scope": "global",

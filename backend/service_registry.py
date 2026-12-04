@@ -33,7 +33,6 @@ class ServiceRegistry:
         # Decrypted secrets of the current session (re-unlock on router change).
         self.secrets: Optional[dict] = None
         self._lan_service = None
-        self._bypass_service = None
         self._split_vpn_service = None
         # Bounded-context modules (backend/modules/*), registered at startup.
         self.modules: list = []
@@ -68,13 +67,6 @@ class ServiceRegistry:
             self._lan_service = LanAccessService(self.get_router())
         return self._lan_service
 
-    def get_bypass_service(self):
-        """Lazy-init and return the VpnBypassService instance."""
-        if self._bypass_service is None:
-            from services.vpn_bypass_service import VpnBypassService
-            self._bypass_service = VpnBypassService(self.get_router())
-        return self._bypass_service
-
     def get_split_vpn_service(self):
         """Lazy-init and return the SplitVpnService instance."""
         if self._split_vpn_service is None:
@@ -107,7 +99,6 @@ class ServiceRegistry:
         self.secrets = None
         self.service = None
         self._lan_service = None
-        self._bypass_service = None
         self._split_vpn_service = None
 
 

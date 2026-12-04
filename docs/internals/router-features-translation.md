@@ -715,7 +715,7 @@ Reference: [smart-protocol.md](smart-protocol.md).
 
 Route specific traffic (IP/CIDR, domain, or port) directly via WAN, bypassing any VPN tunnel.
 
-Source: [backend/router/facades/vpn_bypass.py](backend/router/facades/vpn_bypass.py).
+Source: [backend/modules/vpn_bypass/adapters/outbound/router_vpn_bypass.py](../../backend/modules/vpn_bypass/adapters/outbound/router_vpn_bypass.py) (module: `modules/vpn_bypass`).
 
 ### Constants
 - **Mark**: `0x8000` with mask `0xf000`

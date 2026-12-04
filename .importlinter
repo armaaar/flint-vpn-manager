@@ -70,6 +70,7 @@ layers =
     domain
 containers =
     modules.activity
+    modules.vpn_bypass
 
 [importlinter:contract:domain-is-pure]
 name = module domains import no router, transport or legacy code
