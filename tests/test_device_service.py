@@ -1,6 +1,5 @@
 """Tests for DeviceService — device assignment, listing, and caching."""
 
-import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -64,56 +63,6 @@ class TestResolveAssignments:
         assert result == {}
 
 
-class TestBuildDevicesLive:
-    def test_builds_from_leases(self):
-        svc = _make_service()
-        svc._router.devices.get_dhcp_leases.return_value = [
-            {"mac": "AA:BB:CC:DD:EE:FF", "ip": "192.168.8.10", "hostname": "myphone", "expiry": 0},
-        ]
-        with patch("services.device_service.ps") as mock_ps, \
-             patch("services.device_service.build_ip_to_network_map", return_value={}):
-            mock_ps.load.return_value = {"profiles": [], "device_assignments": {}}
-            devices = svc.build_devices_live()
-        assert len(devices) == 1
-        assert devices[0]["mac"] == "aa:bb:cc:dd:ee:ff"
-        assert devices[0]["ip"] == "192.168.8.10"
-        assert devices[0]["display_name"] == "myphone"
-
-    def test_display_name_precedence(self):
-        """label > hostname > MAC"""
-        svc = _make_service()
-        svc._router.devices.get_dhcp_leases.return_value = [
-            {"mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.8.10", "hostname": "dhcp-name", "expiry": 0},
-        ]
-        svc._router.devices.get_client_details.return_value = {
-            "aa:bb:cc:dd:ee:ff": {"alias": "My Label", "online": True},
-        }
-        with patch("services.device_service.ps") as mock_ps, \
-             patch("services.device_service.build_ip_to_network_map", return_value={}):
-            mock_ps.load.return_value = {"profiles": [], "device_assignments": {}}
-            devices = svc.build_devices_live()
-        assert devices[0]["display_name"] == "My Label"
-
-
-class TestCaching:
-    def test_caches_results(self):
-        svc = _make_service()
-        with patch.object(svc, "build_devices_live", return_value=[{"mac": "aa:bb:cc:dd:ee:ff"}]) as mock_build:
-            result1 = svc.get_devices_cached()
-            result2 = svc.get_devices_cached()
-        assert mock_build.call_count == 1  # Only called once
-        assert result1 == result2
-
-    def test_invalidate_cache(self):
-        svc = _make_service()
-        mock_build = MagicMock(return_value=[])
-        with patch.object(svc, "build_devices_live", mock_build):
-            svc.get_devices_cached()
-            svc.invalidate_cache()
-            svc.get_devices_cached()
-        assert mock_build.call_count == 2
-
-
 class TestAssignDevice:
     def test_assigns_to_non_vpn(self):
         svc = _make_service()
@@ -132,16 +81,6 @@ class TestAssignDevice:
             mock_ps.get_profile.return_value = None
             svc.assign_device("aa:bb:cc:dd:ee:ff", None)
         mock_ps.assign_device.assert_called_once_with("aa:bb:cc:dd:ee:ff", None)
-
-    def test_invalidates_cache_after_assign(self):
-        svc = _make_service()
-        with patch("services.device_service.ps") as mock_ps, \
-             patch.object(svc, "invalidate_cache") as mock_inv:
-            mock_ps.validate_mac.return_value = "aa:bb:cc:dd:ee:ff"
-            mock_ps.load.return_value = {"profiles": [], "device_assignments": {}}
-            mock_ps.get_profile.return_value = None
-            svc.assign_device("aa:bb:cc:dd:ee:ff", None)
-        mock_inv.assert_called_once()
 
     def test_rebuild_proton_wg_mangle_called_after_assign(self):
         """assign_device must trigger rebuild_mangle_rules so that

@@ -76,7 +76,7 @@ class RouterPolicy:
 | `RouterPolicy` | `router/facades/policy.py` | `(uci, ssh)` |
 | `RouterTunnel` | `router/facades/tunnel.py` | `(uci, service_ctl, ssh)` |
 | `RouterFirewall` | `router/facades/firewall.py` | `(uci, ipset, service_ctl, ssh)` |
-| `RouterDevices` | `router/facades/devices.py` | `(uci, ipset, iproute, service_ctl, policy, ssh)` |
+| `RouterDevices` | `router/facades/devices.py` | `(uci, ipset, iproute, service_ctl, policy, ssh)` — VPN assignment; discovery → `modules/devices` `RouterDeviceInventory(uci, iproute, service_ctl, ssh)` |
 | `RouterWireguard` | `router/facades/wireguard.py` | `(uci, service_ctl, alloc_tunnel_id, ssh)` |
 | `RouterOpenvpn` | `router/facades/openvpn.py` | `(uci, service_ctl, alloc_tunnel_id, ssh)` |
 | `RouterProtonWG` | `router/facades/proton_wg.py` | `(uci, ipset, iptables, iproute, service_ctl, alloc_tunnel_id, ssh)` |

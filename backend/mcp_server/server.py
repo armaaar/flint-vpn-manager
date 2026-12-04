@@ -27,6 +27,7 @@ from mcp_server.tools import (
     logs,
 )
 from modules.activity.adapters.inbound import mcp_tools as activity_tools
+from modules.devices.adapters.inbound import mcp_tools as device_tools
 from modules.dns_filtering.adapters.inbound import mcp_tools as adblock
 from modules.lan_access.adapters.inbound import mcp_tools as lan_access
 from modules.split_vpn.adapters.inbound import mcp_tools as split_vpn
@@ -67,6 +68,7 @@ vpn_bypass.register(mcp, api)
 split_vpn.register(mcp, api)
 logs.register(mcp, api)
 activity_tools.register(mcp, api)
+device_tools.register(mcp, api)
 
 if __name__ == "__main__":
     mcp.run()

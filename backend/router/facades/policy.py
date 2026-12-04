@@ -3,7 +3,7 @@
 Delegates to tool-layer objects (Uci) via explicit tool injection.
 """
 
-from router.tools.uci import Uci, _quote
+from shared.router.tools.uci import Uci, _quote
 from shared.router.coordination.uci_lock import uci_atomic
 
 

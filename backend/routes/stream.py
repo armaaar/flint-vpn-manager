@@ -62,8 +62,11 @@ def api_stream():
                     pass
 
                 # Device list: refresh on every SSE tick (10s)
-                service.invalidate_device_cache()
-                all_devices = service.get_devices_cached()
+                devices = _registry.module("devices").service()
+                all_devices = []
+                if devices is not None:
+                    devices.invalidate()
+                    all_devices = devices.list_devices()
 
                 # Smart Protocol retry status for the frontend
                 smart_status = {}

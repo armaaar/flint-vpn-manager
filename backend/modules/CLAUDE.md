@@ -27,6 +27,8 @@ modules/<name>/
 - Other code reaches a module only through its `module.py`. Modules talk to
   each other through those public APIs, wrapped in an outbound adapter that
   implements the caller's own port (never import another module's internals).
+  Peer services are passed in by `bootstrap.build_modules()` as lazy
+  callables (`lambda: lan.service()`) — see `adapters/outbound/peers.py`.
 - The MCP server process imports only `modules.<name>.adapters.inbound.mcp_tools`
   (it talks to the REST API, never to services).
 - Ports only at real boundaries: router, storage, external services, the
@@ -59,4 +61,5 @@ modules/<name>/
 | `lan_access` | migrated — networks, zone rules, isolation, IPv6, device exceptions; publishes `NetworksChanged`; `RouterAPI.lan_access` returns its adapter for legacy readers |
 | `dns_filtering` | migrated — blocklist settings/download/upload, daily refresh job, re-targets dnsmasq on `GroupChanged` |
 | `split_vpn` | migrated — CRUD, credentials, connect, routing, auto-connect/presence monitor job; reacts to `GroupDeleted`, `AssignmentChanged` |
-| `devices`, `vpn_routing` | still legacy (`services/`, `router/facades/`, `routes/`); migrate one per commit, smallest first |
+| `devices` | migrated — live device list (5s cache), labels, reserved IPs, raw discovery reads for peers; invalidates on `AssignmentChanged`/`GroupDeleted` |
+| `vpn_routing` | still legacy (`services/`, `vpn/`, `router/facades/`, `routes/`, `background/`) |

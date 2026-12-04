@@ -59,12 +59,18 @@ def configure_logging() -> None:
 def build_modules() -> list:
     """Construct every bounded-context module. Order = unlock order."""
     from modules.activity.module import ActivityModule
+    from modules.devices.module import DevicesModule
     from modules.dns_filtering.module import DnsFilteringModule
     from modules.lan_access.module import LanAccessModule
     from modules.split_vpn.module import SplitVpnModule
     from modules.vpn_bypass.module import VpnBypassModule
-    return [LanAccessModule(), DnsFilteringModule(), VpnBypassModule(),
-            SplitVpnModule(), ActivityModule(DATA_DIR)]
+    # Peers reach each other's public API lazily (a peer may unlock later).
+    devices = DevicesModule(lan_service=lambda: lan.service())
+    lan = LanAccessModule(devices_service=lambda: devices.service())
+    return [devices, lan, DnsFilteringModule(), VpnBypassModule(),
+            SplitVpnModule(),
+            ActivityModule(DATA_DIR, devices_service=lambda: devices.service(),
+                           lan_service=lambda: lan.service())]
 
 
 def legacy_blueprints() -> list:

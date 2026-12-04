@@ -94,7 +94,7 @@ class TestRequireUnlocked:
         resp = locked_client.get("/api/profiles")
         assert resp.status_code == 401
 
-        resp = locked_client.get("/api/devices")
+        resp = locked_client.put("/api/devices/aa:bb:cc:dd:ee:01/profile", json={})
         assert resp.status_code == 401
 
         resp = locked_client.get("/api/settings")

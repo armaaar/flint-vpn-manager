@@ -1,15 +1,10 @@
-"""Device Service — Device assignment, listing, and caching.
+"""Device Service — device → group assignment (VPN routing).
 
-Extracted from VPNService to separate device management from profile
-lifecycle. Handles device discovery, assignment (VPN/non-VPN/proton-wg),
-labeling, and TTL-based caching.
+Listing, labels and reserved IPs live in ``modules/devices``; the devices
+module invalidates its cache on ``AssignmentChanged``.
 """
 
-import ipaddress
 import logging
-import time
-import threading
-from datetime import datetime, timezone
 
 import persistence.profile_store as ps
 from consts import (
@@ -19,23 +14,17 @@ from consts import (
 from vpn.profile_keys import (
     local_router_key,
     router_rule_key,
-    default_device,
-    build_ip_to_network_map,
 )
-from shared.router.coordination.uci_lock import uci_atomic
 
 log = logging.getLogger("flintvpn")
 
 
 class DeviceService:
-    """Device assignment, listing, and caching."""
+    """Device → group assignment."""
 
     def __init__(self, router, ipset_ops):
         self._router = router
         self._ipset = ipset_ops
-        self._cache_lock = threading.Lock()
-        self._cache = {"data": None, "ts": 0.0}
-        self._CACHE_TTL = 5
 
     def resolve_assignments(self, store_data: dict) -> dict:
         """Return {mac: profile_id} merging router VPN assignments + local non-VPN.
@@ -122,122 +111,6 @@ class DeviceService:
                     out[mac] = pid
                     break
         return out
-
-    def build_devices_live(self) -> list:
-        """Build the device list from live router data.
-
-        Sources:
-          - DHCP leases (router /tmp/dhcp.leases): mac, ip, hostname
-          - GL.iNet client tracking (ubus call gl-clients list): online, speeds,
-            signal, alias (= user-set label), device_class
-          - Router from_mac lists: VPN profile assignment (via resolve_assignments)
-          - Local store: non-VPN profile assignment + LAN access overrides
-
-        Hostname / IP / online / class / label / speeds are NEVER cached on disk.
-        Display name precedence: gl-client.alias > DHCP hostname > MAC.
-        """
-        router = self._router
-        try:
-            leases = router.devices.get_dhcp_leases()
-        except Exception:
-            leases = []
-        try:
-            client_details = router.devices.get_client_details()
-        except Exception:
-            client_details = {}
-        try:
-            static_leases = router.devices.get_static_leases()
-        except Exception:
-            static_leases = []
-        lease_by_mac = {lease["mac"]: lease for lease in static_leases}
-
-        store_data = ps.load()
-        assignment_map = self.resolve_assignments(store_data)
-
-        devices = {}
-        for lease in leases:
-            mac = lease["mac"].lower()
-            d = default_device(mac, assignment_map.get(mac))
-            d["ip"] = lease.get("ip", "")
-            d["hostname"] = lease.get("hostname", "")
-            devices[mac] = d
-
-        for mac, details in client_details.items():
-            mac = mac.lower()
-            d = devices.setdefault(mac, default_device(mac, assignment_map.get(mac)))
-            d["router_online"] = bool(details.get("online", False))
-            d["device_class"] = details.get("device_class", "")
-            d["label"] = details.get("alias", "")  # router-canonical custom label
-            d["rx_speed"] = details.get("rx_speed", 0)
-            d["tx_speed"] = details.get("tx_speed", 0)
-            d["total_rx"] = details.get("total_rx", 0)
-            d["total_tx"] = details.get("total_tx", 0)
-            d["signal_dbm"] = details.get("signal_dbm")
-            d["link_speed_mbps"] = details.get("link_speed_mbps")
-            d["iface"] = details.get("iface", "")
-            ot = details.get("online_time")
-            if ot:
-                d["_online_time"] = int(ot)
-            if details.get("ip") and not d.get("ip"):
-                d["ip"] = details["ip"]
-            # gl-clients exposes a 'name' field (mDNS/Bonjour discovered hostname)
-            # for devices not currently in DHCP leases. Use it as a hostname fallback
-            # so offline / recently-departed devices still display their name.
-            if not d.get("hostname") and details.get("name"):
-                d["hostname"] = details["name"]
-
-        # Merge IPv6 addresses from NDP neighbor table
-        try:
-            ndp = router.devices.get_ndp_neighbors()
-            for mac, ipv6_addrs in ndp.items():
-                mac = mac.lower()
-                d = devices.setdefault(mac, default_device(mac, assignment_map.get(mac)))
-                d["ipv6_addresses"] = ipv6_addrs
-        except Exception:
-            pass
-
-        # Router-only MACs (e.g. assigned via SSH but never seen via DHCP)
-        for mac, pid in assignment_map.items():
-            if mac not in devices:
-                devices[mac] = default_device(mac, pid)
-
-        # Resolve device IP → network name (reuse leases to avoid duplicate SSH call)
-        network_map = build_ip_to_network_map(self._router, leases=leases)
-
-        out = []
-        for mac, d in sorted(devices.items()):
-            d["display_name"] = d.get("label") or d.get("hostname") or mac
-            ot = d.pop("_online_time", None)
-            if ot:
-                d["last_seen"] = datetime.fromtimestamp(ot, tz=timezone.utc).isoformat()
-            else:
-                d["last_seen"] = None
-            net_info = network_map.get(d.get("ip", ""), {})
-            d["network"] = net_info.get("label", "")
-            d["network_zone"] = net_info.get("zone", "")
-            lease_info = lease_by_mac.get(mac, {})
-            d["reserved_ip"] = lease_info.get("ip") or None
-            out.append(d)
-        return out
-
-    def get_devices_cached(self) -> list:
-        """5-second TTL wrapper around build_devices_live to throttle SSH calls."""
-        with self._cache_lock:
-            now = time.time()
-            if self._cache["data"] is not None and (now - self._cache["ts"]) < self._CACHE_TTL:
-                return self._cache["data"]
-        # Build outside the lock to avoid holding it during SSH calls
-        data = self.build_devices_live()
-        with self._cache_lock:
-            self._cache["data"] = data
-            self._cache["ts"] = time.time()
-        return data
-
-    def invalidate_cache(self):
-        """Invalidate the in-memory device cache."""
-        with self._cache_lock:
-            self._cache["data"] = None
-            self._cache["ts"] = 0.0
 
     def assign_device(self, mac, profile_id, sync_noint_fn=None, sync_adblock_fn=None):
         """Assign a device to a profile.
@@ -363,55 +236,3 @@ class DeviceService:
         except Exception as e:
             log.warning(f"sync_kernel_dns_marks after assign_device({mac}) failed: {e}")
 
-        # Invalidate the device cache so the next /api/devices call sees the new assignment
-        self.invalidate_cache()
-
-    @uci_atomic
-    def set_device_label(self, mac, label, device_class=""):
-        """Set a custom label and/or device class for a device.
-
-        gl-client.alias and gl-client.class are router-canonical.
-        No local cache write -- build_devices_live reads them from the router live.
-        """
-        mac_upper = mac.upper()
-        existing = self._router.exec(
-            f"uci show gl-client 2>/dev/null | grep -B1 \"mac='{mac_upper}'\" | "
-            "grep '=client' | head -1 | cut -d. -f2 | cut -d= -f1"
-        ).strip()
-        if existing:
-            section = existing
-        else:
-            self._router.uci.add("gl-client", "client")
-            section = self._router.exec(
-                "uci show gl-client 2>/dev/null | grep '=client' | tail -1 | "
-                "cut -d. -f2 | cut -d= -f1"
-            ).strip()
-            self._router.uci.set(f"gl-client.{section}.mac", mac_upper)
-
-        self._router.uci.set(f"gl-client.{section}.alias", label)
-        if device_class:
-            self._router.uci.set(f"gl-client.{section}.class", device_class)
-        self._router.uci.commit("gl-client")
-
-        # Invalidate cache so next device query picks up the change
-        self.invalidate_cache()
-
-    def reserve_device_ip(self, mac: str, ip: str):
-        """Reserve an IP address for a device via DHCP static lease.
-
-        Removes any existing lease (fvpn_ or router-managed) for this MAC first.
-        """
-        mac = ps.validate_mac(mac)
-        try:
-            ipaddress.IPv4Address(ip)
-        except ValueError:
-            raise ValueError(f"Invalid IPv4 address: {ip}")
-
-        self._router.devices.set_static_lease(mac, ip)
-        self.invalidate_cache()
-
-    def release_device_ip(self, mac: str):
-        """Remove a static DHCP lease for a device."""
-        mac = ps.validate_mac(mac)
-        self._router.devices.remove_static_lease(mac)
-        self.invalidate_cache()

@@ -1,9 +1,10 @@
-"""TEMPORARY bridge: DeviceDirectory over the not-yet-migrated legacy code.
+"""DeviceDirectory over the peer modules + one TEMPORARY legacy bridge.
 
-Reads devices from ``VPNService.get_devices_cached``, groups from
-``VPNService.build_profile_list`` and LAN networks from the router's
-``lan_access`` facade. Replace with the ``devices`` / ``vpn_routing`` /
-``lan_access`` module APIs when those migrate (Phase 3), then delete.
+Devices come from the devices module (``list_devices``), LAN networks from
+the lan_access module (``get_networks``) — both passed in as callables by
+the composition root. Groups still come from the legacy
+``VPNService.build_profile_list``; replace that with the ``vpn_routing``
+module API when it migrates, then rename this adapter.
 """
 
 from __future__ import annotations
@@ -35,8 +36,12 @@ def egress_for(profile: dict) -> Optional[str]:
 
 
 class LegacyDeviceDirectory:
-    def __init__(self, registry, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, registry, devices: Callable[[], list[dict]],
+                 networks: Callable[[], list[dict]],
+                 clock: Callable[[], float] = time.monotonic):
         self._registry = registry
+        self._list_devices = devices
+        self._list_networks = networks
         self._clock = clock
         self._lock = threading.Lock()
         self._slow: dict[str, tuple[float, object]] = {}
@@ -55,7 +60,7 @@ class LegacyDeviceDirectory:
         return value
 
     def _devices(self) -> list[dict]:
-        return self._service().get_devices_cached()
+        return self._list_devices()
 
     def current_groups(self) -> dict[str, Optional[str]]:
         out = {}
@@ -86,7 +91,7 @@ class LegacyDeviceDirectory:
     def networks(self) -> list[NetworkInfo]:
         def build():
             out = []
-            for n in self._registry.get_router().lan_access.get_networks():
+            for n in self._list_networks():
                 zone = n.get("id") or n.get("zone")
                 if not zone:
                     continue

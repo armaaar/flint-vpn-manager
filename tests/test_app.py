@@ -76,7 +76,23 @@ def unlocked_client(client):
     reg.session_unlocked = True
     # Create the service wrapping the same mock objects the tests configure
     reg.service = VPNService(reg.router, reg.proton)
-    return c, app_mod
+    from shared.module import UnlockContext
+    reg.module("devices").on_unlock(UnlockContext(router=reg.router,
+                                                  bridges={"legacy_registry": reg}))
+    yield c, app_mod
+    reg.module("devices").on_lock()
+
+
+def _stub_device_reads(app_mod, leases=(), details=None):
+    """Stub the devices module's router reads (the inventory adapter)."""
+    svc = app_mod._reg.module("devices").service()
+    inv = svc._router
+    inv.get_dhcp_leases = MagicMock(return_value=list(leases))
+    inv.get_client_details = MagicMock(return_value=details or {})
+    inv.get_static_leases = MagicMock(return_value=[])
+    inv.get_ndp_neighbors = MagicMock(return_value={})
+    inv.get_arp_entries = MagicMock(return_value=[])
+    svc.invalidate()
 
 
 class TestStatusEndpoint:
@@ -852,13 +868,12 @@ class TestDeviceAssignmentsLive:
             }],
             "device_assignments": {"aa:bb:cc:dd:ee:ff": "novpn-1"},
         })
-        app_mod._reg.router.devices.get_dhcp_leases.return_value = [
+        _stub_device_reads(app_mod, [
             {"mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.8.10", "hostname": "test"}
-        ]
-        app_mod._reg.router.devices.get_client_details.return_value = {}
+        ])
         app_mod._reg.router.policy.get_flint_vpn_rules.return_value = []
         app_mod._reg.router.devices.get_device_assignments.return_value = {}
-        app_mod._reg.service.invalidate_device_cache()
+        app_mod._reg.module("devices").service().invalidate()
         resp = c.get("/api/devices")
         macs = {d["mac"]: d.get("profile_id") for d in resp.json}
         assert macs.get("aa:bb:cc:dd:ee:ff") == "novpn-1"
@@ -979,12 +994,11 @@ class TestDeviceEndpoints:
         c, app_mod = unlocked_client
         # Stage 8: device list comes live from router. With empty router state,
         # the list is empty.
-        app_mod._reg.router.devices.get_dhcp_leases.return_value = []
-        app_mod._reg.router.devices.get_client_details.return_value = {}
+        _stub_device_reads(app_mod, [])
         app_mod._reg.router.policy.get_flint_vpn_rules.return_value = []
         app_mod._reg.router.devices.get_device_assignments.return_value = {}
         # Make sure cache is fresh
-        app_mod._reg.service.invalidate_device_cache()
+        app_mod._reg.module("devices").service().invalidate()
         resp = c.get("/api/devices")
         assert resp.json == []
 
@@ -995,18 +1009,17 @@ class TestDeviceEndpoints:
         pid = create.json["id"]
 
         # Mock router as empty so the device shows up via local-assignment surfacing
-        app_mod._reg.router.devices.get_dhcp_leases.return_value = [
+        _stub_device_reads(app_mod, [
             {"mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.8.100", "hostname": "TestDev"}
-        ]
-        app_mod._reg.router.devices.get_client_details.return_value = {}
+        ])
         app_mod._reg.router.policy.get_flint_vpn_rules.return_value = []
         app_mod._reg.router.devices.get_device_assignments.return_value = {}
-        app_mod._reg.service.invalidate_device_cache()
+        app_mod._reg.module("devices").service().invalidate()
 
         resp = c.put("/api/devices/aa:bb:cc:dd:ee:ff/profile", json={"profile_id": pid})
         assert resp.json["success"] is True
 
-        app_mod._reg.service.invalidate_device_cache()
+        app_mod._reg.module("devices").service().invalidate()
         devices = c.get("/api/devices").json
         dev = next(d for d in devices if d["mac"] == "aa:bb:cc:dd:ee:ff")
         assert dev["profile_id"] == pid

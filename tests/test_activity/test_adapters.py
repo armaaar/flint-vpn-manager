@@ -145,7 +145,7 @@ class TestLegacyDirectory:
     def _registry(self):
         reg = MagicMock()
         svc = reg.get_service.return_value
-        svc.get_devices_cached.return_value = [
+        reg.devices.return_value = [
             {"mac": "AA:BB:CC:DD:EE:01", "profile_id": "g1", "display_name": "Example-PC"},
             {"mac": "aa:bb:cc:dd:ee:02", "profile_id": None, "display_name": "aa:bb:cc:dd:ee:02"},
         ]
@@ -153,14 +153,14 @@ class TestLegacyDirectory:
             {"id": "g1", "type": "vpn", "name": "Work", "router_info": {"tunnel_name": "wgclient1"}},
             {"id": "g2", "type": "no_internet", "name": "Kids"},
         ]
-        reg.get_router.return_value.lan_access.get_networks.return_value = [
+        reg.networks.return_value = [
             {"id": "lan", "subnet": "192.168.8.0/24", "ssids": [{"name": "Home-WiFi"}]},
         ]
         return reg
 
     def test_maps_devices_groups_networks(self):
         reg = self._registry()
-        d = LegacyDeviceDirectory(reg)
+        d = LegacyDeviceDirectory(reg, reg.devices, reg.networks)
         assert d.current_groups() == {"aa:bb:cc:dd:ee:01": "g1", "aa:bb:cc:dd:ee:02": None}
         assert d.names() == {"aa:bb:cc:dd:ee:01": "Example-PC"}
         g = {x.id: x for x in d.groups()}
@@ -170,7 +170,7 @@ class TestLegacyDirectory:
 
     def test_slow_lookups_are_cached(self):
         reg = self._registry()
-        d = LegacyDeviceDirectory(reg)
+        d = LegacyDeviceDirectory(reg, reg.devices, reg.networks)
         d.groups(); d.groups()
         assert reg.get_service.return_value.build_profile_list.call_count == 1
 

@@ -12,7 +12,7 @@ import shlex
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from modules.activity.adapters.inbound.http import create_blueprint
 from modules.activity.adapters.outbound.duckdb_repository import DuckDbActivityRepository
@@ -63,8 +63,12 @@ def _router_file_reader(router):
 class ActivityModule:
     name = "activity"
 
-    def __init__(self, data_dir: Path, start_jobs: bool = True):
+    def __init__(self, data_dir: Path, start_jobs: bool = True,
+                 devices_service: Callable[[], Optional[object]] = lambda: None,
+                 lan_service: Callable[[], Optional[object]] = lambda: None):
         self._data_dir = Path(data_dir)
+        self._devices_service = devices_service
+        self._lan_service = lan_service
         self._start_jobs = start_jobs
         self._repo: Optional[DuckDbActivityRepository] = None
         self._sites = None
@@ -87,7 +91,8 @@ class ActivityModule:
                 self._sites = TldExtractSiteResolver()
             router = ctx.router
             source = RouterActivityLogSource(router, DnsmasqInstances(router, Uci(router)))
-            directory = LegacyDeviceDirectory(ctx.bridges["legacy_registry"])
+            directory = LegacyDeviceDirectory(ctx.bridges["legacy_registry"],
+                                              self._devices, self._networks)
             collector = CollectActivity(source, self._repo, directory, self._sites)
             s = ActivitySession(
                 collector=collector,
@@ -116,6 +121,14 @@ class ActivityModule:
             self._session = None
 
     # ── internals ────────────────────────────────────────────────────────
+
+    def _devices(self) -> list[dict]:
+        svc = self._devices_service()
+        return svc.list_devices() if svc is not None else []
+
+    def _networks(self) -> list[dict]:
+        svc = self._lan_service()
+        return svc.get_networks() if svc is not None else []
 
     @staticmethod
     def _repair(s: ActivitySession):

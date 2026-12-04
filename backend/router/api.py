@@ -55,7 +55,7 @@ class RouterAPI(RouterSsh):
     @staticmethod
     def _parse_uci_show(raw, prefix):
         """Delegates to ``Uci.parse_show()``."""
-        from router.tools.uci import Uci
+        from shared.router.tools.uci import Uci
         return Uci.parse_show(raw, prefix)
 
     # ── Tool Layer Properties ────────────────────────────────────────────
@@ -63,42 +63,42 @@ class RouterAPI(RouterSsh):
     @property
     def uci(self):
         if not hasattr(self, "_uci_tool"):
-            from router.tools.uci import Uci
+            from shared.router.tools.uci import Uci
             self._uci_tool = Uci(self)
         return self._uci_tool
 
     @property
     def ipset_tool(self):
         if not hasattr(self, "_ipset_tool"):
-            from router.tools.ipset import Ipset
+            from shared.router.tools.ipset import Ipset
             self._ipset_tool = Ipset(self)
         return self._ipset_tool
 
     @property
     def iptables(self):
         if not hasattr(self, "_iptables_tool"):
-            from router.tools.iptables import Iptables
+            from shared.router.tools.iptables import Iptables
             self._iptables_tool = Iptables(self)
         return self._iptables_tool
 
     @property
     def iproute(self):
         if not hasattr(self, "_iproute_tool"):
-            from router.tools.iproute import Iproute
+            from shared.router.tools.iproute import Iproute
             self._iproute_tool = Iproute(self)
         return self._iproute_tool
 
     @property
     def service_ctl(self):
         if not hasattr(self, "_service_ctl_tool"):
-            from router.tools.service_ctl import ServiceCtl
+            from shared.router.tools.service_ctl import ServiceCtl
             self._service_ctl_tool = ServiceCtl(self)
         return self._service_ctl_tool
 
     @property
     def ip6tables(self):
         if not hasattr(self, "_ip6tables_tool"):
-            from router.tools.iptables import Ip6tables
+            from shared.router.tools.iptables import Ip6tables
             self._ip6tables_tool = Ip6tables(self)
         return self._ip6tables_tool
 

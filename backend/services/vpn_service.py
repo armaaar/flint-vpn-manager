@@ -212,30 +212,12 @@ class VPNService:
     def _resolve_device_assignments(self, store_data: dict) -> dict:
         return self._devices.resolve_assignments(store_data)
 
-    def build_devices_live(self) -> list:
-        return self._devices.build_devices_live()
-
-    def get_devices_cached(self) -> list:
-        return self._devices.get_devices_cached()
-
-    def invalidate_device_cache(self):
-        self._devices.invalidate_cache()
-
     def assign_device(self, mac, profile_id):
         self._devices.assign_device(
             mac, profile_id,
             sync_noint_fn=self.sync_noint_to_router,
             sync_adblock_fn=self.sync_adblock_to_router,
         )
-
-    def set_device_label(self, mac, label, device_class=""):
-        self._devices.set_device_label(mac, label, device_class)
-
-    def reserve_device_ip(self, mac, ip):
-        self._devices.reserve_device_ip(mac, ip)
-
-    def release_device_ip(self, mac):
-        self._devices.release_device_ip(mac)
 
     # ── proton-wg ipset reconciliation ──────────────────────────────────────
 

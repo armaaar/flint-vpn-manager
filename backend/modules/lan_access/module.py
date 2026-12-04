@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Optional
+from typing import Callable, Optional
 
 from modules.lan_access.adapters.inbound.http import create_blueprint
 from modules.lan_access.adapters.outbound import legacy_bridges
 from modules.lan_access.adapters.outbound.config_store import ConfigLanStore
+from modules.lan_access.adapters.outbound.peers import ModuleDevices
 from modules.lan_access.adapters.outbound.router_lan_access import RouterLanAccess
 from modules.lan_access.application.service import LanAccessService
 from shared.events import EventBus, NetworksChanged
@@ -34,7 +35,9 @@ def build_router_adapter(router) -> RouterLanAccess:
 class LanAccessModule:
     name = "lan_access"
 
-    def __init__(self, events: EventBus = default_bus):
+    def __init__(self, devices_service: Callable[[], Optional[object]] = lambda: None,
+                 events: EventBus = default_bus):
+        self._devices_service = devices_service
         self._events = events
         self._service: Optional[LanAccessService] = None
         self._lock = threading.Lock()
@@ -54,7 +57,7 @@ class LanAccessModule:
         svc = LanAccessService(
             ctx.router.lan_access,
             ConfigLanStore(legacy_bridges.config_store),
-            legacy_bridges.devices(ctx.router),
+            ModuleDevices(self._devices_service),
             legacy_bridges.mdns(ctx.router),
             on_networks_changed=lambda: self._events.publish(NetworksChanged()),
         )

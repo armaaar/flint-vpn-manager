@@ -4,7 +4,7 @@ The backend is a **modular monolith** in transition
 ([ADR 0001](../adr/0001-modular-monolith-hexagonal.md)):
 
 - `modules/<name>/` — bounded-context modules, hexagonal inside (domain /
-  application + ports / adapters). Today: `activity`, `vpn_bypass`, `lan_access`, `dns_filtering`, `split_vpn`. Rules:
+  application + ports / adapters). Today: `activity`, `vpn_bypass`, `lan_access`, `dns_filtering`, `split_vpn`, `devices`. Rules:
   [backend/modules/CLAUDE.md](../../backend/modules/CLAUDE.md).
 - `shared/` — the shared kernel: SSH transport + `CommandGuard`, generic CLI
   tools, router-resource coordinators, `Module` protocol, `BackgroundJob`.
@@ -51,6 +51,7 @@ backend/
 │   ├── lan_access/                 # LAN networks, zone forwardings, isolation, IPv6, device exceptions
 │   ├── dns_filtering/              # ad/tracker blocklist → addn-hosts in per-group dnsmasq; daily refresh
 │   ├── split_vpn/                  # third-party VPNs (Barracuda, NetExtender) in router netns, per group/destination
+│   ├── devices/                    # live device list, gl-client labels, reserved IPs (DHCP static leases)
 │   └── activity/                   # per-device DNS / connection / usage history (DuckDB)
 │       ├── module.py               # public API + wiring (ActivityModule)
 │       ├── domain/                 # pure parsers, attribution, ingest
@@ -62,7 +63,7 @@ backend/
 │   ├── _helpers.py                 # Shared: require_unlocked decorator, service getters, location cache
 │   ├── auth.py                     # /api/status, /api/setup, /api/unlock, /api/lock
 │   ├── profiles.py                 # Profile CRUD, server selection, tunnel control, refresh, latency
-│   ├── devices.py                  # /api/devices — listing, labeling, assignment
+│   ├── devices.py                  # PUT /api/devices/<mac>/profile — group assignment
 │   ├── settings.py                 # /api/settings/*, server prefs, credentials
 │   ├── stream.py                   # /api/stream — SSE live updates (10s tick)
 │   ├── logs.py                     # /api/logs — log file listing, reading, clearing
@@ -85,7 +86,7 @@ backend/
 │       ├── policy.py               # Route policy rules, kill switch, naming
 │       ├── tunnel.py               # Tunnel up/down, health monitoring
 │       ├── firewall.py             # UCI batch apply, ipset CRUD, mDNS
-│       ├── devices.py              # DHCP leases, device assignments, static leases
+│       ├── devices.py              # device → VPN assignments (discovery: modules/devices)
 │       ├── wireguard.py            # Kernel WG peer CRUD + live hot-swap
 │       ├── openvpn.py              # OpenVPN client CRUD
 │       ├── proton_wg.py            # Userspace WG TCP/TLS full lifecycle
@@ -95,7 +96,7 @@ backend/
 │   ├── profile_service.py          # Profile CRUD + mutations (create, delete, change_type, switch_server, change_protocol)
 │   ├── profile_list_builder.py     # Read-only profile list query (merges router + local + Proton)
 │   ├── backup_service.py           # Profile store backup/restore to router
-│   ├── device_service.py           # Device discovery, assignment, labeling, caching
+│   ├── device_service.py           # Device → group assignment
 │
 ├── proton_vpn/                     # ProtonVPN API integration
 │   ├── api.py                      # Login, server list, WG/OVPN config generation
@@ -125,7 +126,7 @@ backend/
         ├── groups.py                # CRUD, reorder, guest
         ├── tunnels.py               # connect, disconnect, switch, protocol, type
         ├── servers.py               # browse, countries, ports, latency, preferences
-        ├── devices.py               # list, assign, label, refresh
+        ├── devices.py               # assign, refresh (list/label/IP: modules/devices)
         ├── settings.py              # get, update, location, vpn-status
         └── logs.py                  # list, read, clear
 ```
@@ -200,7 +201,7 @@ Legacy blueprints, one per route domain (migrated areas serve theirs from `modul
 |-----------|--------|---------|
 | `auth.py` | 4 | Status, setup, unlock (bootstraps all services), lock |
 | `profiles.py` | 17 | Profile CRUD, server selection, tunnel control, refresh, latency |
-| `devices.py` | 3 | Device listing, labeling, assignment |
+| `devices.py` | 1 | Device → group assignment |
 | `settings.py` | 8 | App settings, server prefs, credentials |
 | `stream.py` | 1 | SSE live updates (10s tick: health, devices, smart protocol) |
 | `logs.py` | 3 | Log file listing, reading, clearing |
@@ -215,7 +216,7 @@ Orchestrators that combine router operations, Proton API calls, and local persis
 | `profile_service.py` | Profile CRUD + mutations (~680 lines). `create`, `update`, `delete`, `change_type`, `switch_server`, `change_protocol`, `reorder`, `set_guest`. Uses callbacks for cross-cutting sync. |
 | `profile_list_builder.py` | Read-only profile list query (~244 lines). Merges router rules + local store + Proton server data. |
 | `backup_service.py` | Profile store backup/restore to router. Silent disaster recovery on unlock. |
-| `device_service.py` | Device discovery (`build_devices_live`), assignment (`assign_device`), labeling, TTL-based caching. Branches by protocol: kernel WG/OVPN → router, proton-wg → ipset, non-VPN → local store. |
+| `device_service.py` | Device → group assignment (`resolve_assignments`, `assign_device`). Branches by protocol: kernel WG/OVPN → router, proton-wg → ipset, non-VPN → local store. |
 
 ### `proton_vpn/` — ProtonVPN Integration
 
@@ -323,7 +324,7 @@ tests/
 ├── test_router_api.py              # RouterAPI integration tests
 ├── test_vpn_service.py             # VPN service orchestration tests
 ├── test_profile_service.py         # Profile CRUD + mutation tests
-├── test_device_service.py          # Device assignment + caching tests
+├── test_device_service.py          # Device assignment tests
 ├── test_smart_protocol.py          # Smart protocol state machine tests
 ├── test_tunnel_strategy.py         # Strategy pattern tests
 ├── test_device_tracker.py          # Device tracker tests
@@ -333,6 +334,7 @@ tests/
 ├── test_lan_access/                # lan_access module: service, router adapter, http, module
 ├── test_dns_filtering/             # dns_filtering module: service, router adapter, http, module
 ├── test_split_vpn/                 # split_vpn module: service, router adapter, runtime, totp, http, mcp, module
+├── test_devices/                   # devices module: domain, service, router adapter, http, module
 ├── test_protocol_limits.py         # Protocol limits tests
 ├── test_latency_probe.py           # Latency probe tests
 ├── test_proton_api.py              # ProtonVPN API tests

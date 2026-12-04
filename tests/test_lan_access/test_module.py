@@ -48,3 +48,15 @@ def test_router_api_lan_access_is_the_module_adapter():
     assert first is again is Adapter.return_value
     Adapter.assert_called_once_with(hub.uci, hub.iptables, hub.service_ctl, hub,
                                     ip6tables=hub.ip6tables)
+
+
+def test_device_source_is_the_devices_module():
+    from modules.lan_access.adapters.outbound.peers import ModuleDevices
+    devices = MagicMock()
+    devices.get_dhcp_leases.return_value = [{"mac": "aa:bb:cc:dd:ee:01"}]
+    src = ModuleDevices(lambda: devices)
+    assert src.get_dhcp_leases() == [{"mac": "aa:bb:cc:dd:ee:01"}]
+    src.get_client_details(); src.get_arp_entries()
+    devices.get_client_details.assert_called_once(); devices.get_arp_entries.assert_called_once()
+    locked = ModuleDevices(lambda: None)
+    assert (locked.get_dhcp_leases(), locked.get_client_details(), locked.get_arp_entries()) == ([], {}, [])

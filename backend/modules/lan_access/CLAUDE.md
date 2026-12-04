@@ -13,9 +13,9 @@ details: `docs/internals/router-features-translation.md` (LAN sections) and
   in a subnet (leases + ARP for static IPs).
 - `application/service.py` — use cases over the ports in `ports.py`:
   `LanRouter` (the router adapter), `LanStore` (config.json `lan_access`:
-  `exceptions`, `rules` intent), `DeviceSource` + `MdnsReflector` (legacy
-  bridges to the router hub's `devices` / `firewall` facades until those
-  areas migrate).
+  `exceptions`, `rules` intent), `DeviceSource` (the devices module's
+  service, `adapters/outbound/peers.py`), `MdnsReflector` (legacy bridge to
+  the router hub's `firewall` facade until mDNS moves here).
 - `adapters/outbound/router_lan_access.py` — UCI/iptables/ip-rule work.
   `RouterAPI.lan_access` returns this adapter (via `build_router_adapter`)
   so legacy code can still read `get_networks()`.

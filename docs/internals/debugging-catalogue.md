@@ -314,8 +314,8 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 ### Devices
 
 #### Phantom MAC from WAN-side ISP gateway `ACTIVE`
-- **Symptom**: `02:00:5e:00:00:01` appeared as an online device; router's own UI didn't show it.
-- **Root cause**: ARP/NDP parser in [backend/router/facades/devices.py](backend/router/facades/devices.py) included neighbours from all interfaces, picking up the ISP modem on WAN (`eth1`, `10.0.1.1`).
+- **Symptom**: `02:00:00:00:00:01` appeared as an online device; router's own UI didn't show it.
+- **Root cause**: ARP/NDP parser in [backend/modules/devices/adapters/outbound/router_devices.py](backend/modules/devices/adapters/outbound/router_devices.py) (then `router/facades/devices.py`) included neighbours from all interfaces, picking up the ISP modem on WAN (`eth1`, `10.0.1.1`).
 - **Debug**: `ip neigh show` revealed the WAN-side entry.
 - **Fix**: `if not dev.startswith("br-"): continue` filter in both the IPv4 ARP parser and IPv6 NDP parser.
 
@@ -336,9 +336,9 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 
 #### "Offline (never)" for all offline devices `ACTIVE`
 - **Symptom**: Every offline device showed "Offline (never)" in the dashboard.
-- **Root cause**: `DeviceService.build_devices_live()` hardcoded `d["last_seen"] = None` — legacy field, not tracked.
+- **Root cause**: `DeviceService.build_devices_live()` (now `modules/devices/domain/devices.compose`) hardcoded `d["last_seen"] = None` — legacy field, not tracked.
 - **Debug**: `ubus call gl-clients list` exposes `online_time` (unix ts).
-- **Fix**: Extract `online_time` in `get_client_details()` ([backend/router/facades/devices.py:145](backend/router/facades/devices.py#L145)); convert to ISO in device_service; frontend hides "Offline (never)" when `last_seen` is falsy.
+- **Fix**: Extract `online_time` in `get_client_details()` (now [backend/modules/devices/adapters/outbound/router_devices.py](backend/modules/devices/adapters/outbound/router_devices.py)); convert to ISO in device_service; frontend hides "Offline (never)" when `last_seen` is falsy.
 
 #### DeviceModal form reset while typing `ACTIVE`
 - **Symptom**: Form fields got wiped if user took too long editing a device name.

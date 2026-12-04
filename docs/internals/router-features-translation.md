@@ -559,7 +559,7 @@ Done client-side. A MAC is "private" if 2nd hex char ∈ `{2, 6, A, E}` (locally
 
 User picks an IP → Flint VPN Manager creates a `dhcp.host` UCI section so the MAC always gets that IP.
 
-**Artifacts** ([backend/router/facades/devices.py:363-384](backend/router/facades/devices.py#L363-L384)):
+**Artifacts** ([backend/modules/devices/adapters/outbound/router_devices.py](backend/modules/devices/adapters/outbound/router_devices.py), `set_static_lease`):
 ```sh
 # Remove any existing host sections for this MAC first (fvpn_ or GL.iNet UI-managed)
 uci -q delete dhcp.fvpn_aabbccddeeff 2>/dev/null

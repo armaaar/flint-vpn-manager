@@ -236,7 +236,7 @@ class RouterFirewall:
         Returns True if any rules were created (caller should reload).
         """
         raw = self._ssh.exec("uci show firewall 2>/dev/null || echo ''")
-        from router.tools.uci import Uci
+        from shared.router.tools.uci import Uci
         firewall = Uci.parse_show(raw, "firewall")
 
         # Find zones that reject input

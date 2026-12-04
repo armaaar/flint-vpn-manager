@@ -40,12 +40,6 @@ def get_router():
     return _registry.get_router()
 
 
-def invalidate_device_cache():
-    """Invalidate the in-memory device cache."""
-    if _registry.service is not None:
-        _registry.service.invalidate_device_cache()
-
-
 # ── Location cache ──────────────────────────────────────────────────────────
 # Shared mutable state for the /api/router-ip endpoint (reads/writes it).
 # Plain 30s TTL -- no other code path invalidates it.

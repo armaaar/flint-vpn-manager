@@ -37,7 +37,8 @@ Read `docs/internals/activity-internals.md` and
   with SQL keywords (`by`), and `ORDER BY 2 + 3` sorts by a constant.
 - Safety valve: if live logs pass 30 MB while the service is down, the
   collector uninstalls capture (`application/collect.py`).
-- `legacy_device_directory.py` is a temporary bridge to `services/`; replace it
-  with the devices / vpn_routing / lan_access module APIs when they migrate.
+- `legacy_device_directory.py` reads devices and networks from the devices
+  and lan_access modules (callables from `bootstrap.py`); only groups still
+  bridge to `services/` — switch to the vpn_routing API when it migrates.
 - Test data uses `192.0.2.x`/`198.51.100.x`, `aa:bb:cc:dd:ee:0x`, example
   names. Netify/GeoIP data files are never committed.

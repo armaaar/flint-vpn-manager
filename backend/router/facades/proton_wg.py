@@ -18,7 +18,7 @@ from consts import (
     PROTO_WIREGUARD_TCP,
     PROTO_WIREGUARD_TLS,
 )
-from router.tools.uci import Uci
+from shared.router.tools.uci import Uci
 from shared.router.coordination.dnsmasq import (
     QUERY_LOG_FLAG,
     STANDALONE_LOG_SHELL,
@@ -1269,7 +1269,7 @@ start_service() {
         if "UP" not in link:
             return HEALTH_RED
 
-        from router.tools.wg_show import parse_handshake_age
+        from shared.router.tools.wg_show import parse_handshake_age
         age = parse_handshake_age(self._ssh, iface)
         if age is None:
             return HEALTH_CONNECTING

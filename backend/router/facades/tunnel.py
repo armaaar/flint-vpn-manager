@@ -126,7 +126,7 @@ class RouterTunnel:
             return result
 
         if iface.startswith("wgclient"):
-            from router.tools.wg_show import parse_handshake_age, parse_transfer
+            from shared.router.tools.wg_show import parse_handshake_age, parse_transfer
             result["handshake_seconds_ago"] = parse_handshake_age(self._ssh, iface)
             result["rx_bytes"], result["tx_bytes"] = parse_transfer(self._ssh, iface)
         elif iface.startswith("ovpnclient"):

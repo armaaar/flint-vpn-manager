@@ -98,8 +98,8 @@ Single function that produces the canonical profile list. Iterates `router.get_f
 - **Orphan profiles**: router rule with no matching local metadata → `_orphan: true`
 - **Anonymous-section healing**: GL.iNet UI replaces `fvpn_rule_9001` with `@rule[N]` → self-healed via `uci rename`
 
-### `DeviceService.build_devices_live()` — `services/device_service.py`
-Live device list. 5-second TTL cache (`get_devices_cached`). Hostname fallback: DHCP → gl-clients `name` → MAC.
+### `DevicesService.list_devices()` — `modules/devices/application/service.py`
+Live device list (`domain/devices.compose`). 5-second TTL cache, invalidated by the SSE tick, `AssignmentChanged` and `GroupDeleted`. Hostname fallback: DHCP → gl-clients `name` → MAC.
 
 ### `DeviceService.resolve_assignments(store_data)` — `services/device_service.py`
 Merges router VPN assignments (from `from_mac`) with local non-VPN assignments.

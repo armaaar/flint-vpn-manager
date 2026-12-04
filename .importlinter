@@ -72,6 +72,7 @@ layers =
     domain
 containers =
     modules.activity
+    modules.devices
     modules.dns_filtering
     modules.lan_access
     modules.split_vpn
