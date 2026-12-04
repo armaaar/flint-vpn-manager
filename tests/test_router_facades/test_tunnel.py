@@ -85,8 +85,8 @@ class TestGetTunnelStatus:
         ssh.exec.side_effect = lambda cmd, **kw: (
             "true" if "ifstatus" in cmd else ""
         )
-        with patch("router.tools.wg_show.parse_handshake_age", return_value=60), \
-             patch("router.tools.wg_show.parse_transfer", return_value=(1000, 2000)):
+        with patch("shared.router.tools.wg_show.parse_handshake_age", return_value=60), \
+             patch("shared.router.tools.wg_show.parse_transfer", return_value=(1000, 2000)):
             status = tunnel.get_tunnel_status("fvpn_rule_9001")
         assert status["up"]
         assert status["interface"] == "wgclient1"

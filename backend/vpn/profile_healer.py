@@ -9,7 +9,7 @@ the collision until the next app start).
 import logging
 
 import shared.persistence.profile_store as ps
-from router.tunnel_id_alloc import next_tunnel_id
+from shared.router.coordination.tunnel_ids import next_tunnel_id
 
 log = logging.getLogger("flintvpn")
 

@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
-from router.tools.uci import Uci, _quote
+from shared.router.tools.uci import Uci, _quote
 
 
 # ── Fixtures ────────────────────────────────────────────────────────────────

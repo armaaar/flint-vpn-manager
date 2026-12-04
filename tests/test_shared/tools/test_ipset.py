@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from router.tools.ipset import Ipset
+from shared.router.tools.ipset import Ipset
 
 
 @pytest.fixture

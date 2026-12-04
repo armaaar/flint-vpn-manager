@@ -220,19 +220,19 @@ class TestGetProtonWgHealth:
     def test_green_with_recent_handshake(self, pwg, iproute, ssh):
         iproute.link_exists.return_value = True
         ssh.exec.return_value = "protonwg0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1420"
-        with patch("router.tools.wg_show.parse_handshake_age", return_value=30):
+        with patch("shared.router.tools.wg_show.parse_handshake_age", return_value=30):
             assert pwg.get_proton_wg_health("protonwg0") == HEALTH_GREEN
 
     def test_connecting_when_no_handshake(self, pwg, iproute, ssh):
         iproute.link_exists.return_value = True
         ssh.exec.return_value = "protonwg0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1420"
-        with patch("router.tools.wg_show.parse_handshake_age", return_value=None):
+        with patch("shared.router.tools.wg_show.parse_handshake_age", return_value=None):
             assert pwg.get_proton_wg_health("protonwg0") == HEALTH_CONNECTING
 
     def test_amber_with_stale_handshake(self, pwg, iproute, ssh):
         iproute.link_exists.return_value = True
         ssh.exec.return_value = "protonwg0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1420"
-        with patch("router.tools.wg_show.parse_handshake_age", return_value=400):
+        with patch("shared.router.tools.wg_show.parse_handshake_age", return_value=400):
             assert pwg.get_proton_wg_health("protonwg0") == HEALTH_AMBER
 
 

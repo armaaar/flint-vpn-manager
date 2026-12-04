@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from router.tools.iptables import Iptables, Ip6tables
+from shared.router.tools.iptables import Iptables, Ip6tables
 
 
 @pytest.fixture

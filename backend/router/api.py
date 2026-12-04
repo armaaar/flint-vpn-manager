@@ -1,106 +1,17 @@
-"""Router API for GL.iNet Flint 2 (GL-MT6000) management via SSH.
+"""``RouterAPI`` — the router hub plus VPN routing's facades.
 
-Two-layer architecture:
-  - **Tool layer** (router_tools/): Uci, Ipset, Iptables, Iproute, ServiceCtl
-  - **Feature layer**: RouterPolicy, RouterTunnel, RouterFirewall, RouterDevices,
-    RouterWireguard, RouterOpenvpn, RouterProtonWG
-    (DNS filtering: modules/dns_filtering)
-    (LAN access: modules/lan_access, still exposed as ``lan_access``)
-
-The SSH transport is inherited from ``shared.router.ssh.RouterSsh``; this
-class lazy-loads both layers and exposes backward-compatible delegate methods.
+``shared.router.hub.RouterHub`` provides the SSH transport and the generic
+tools (uci, ipset_tool, iptables, ip6tables, iproute, service_ctl); this
+subclass adds VPN routing's facades (policy, tunnel, firewall, devices,
+wireguard, openvpn, proton_wg) and two accessors other modules' adapters
+(``lan_access``) for legacy readers.
 """
 
-from typing import Optional
-
-from shared.router.ssh import RouterSsh
-
-# WireGuard mark base for route policy (matches rtp2.sh)
-WG_MARK_BASE = 0x1000
-
-# Max simultaneous WireGuard client interfaces (firmware limit)
-MAX_WG_INTERFACES = 5
-
-# Proton-WG constants (re-exported for backward compat)
-PROTON_WG_DIR = "/etc/fvpn/protonwg"
+from shared.router.hub import RouterHub
 
 
-class RouterAPI(RouterSsh):
-    """SSH-based API for managing the GL.iNet Flint 2 router.
-
-    The transport (connect/exec/exec_bytes/read_file/write_file/write_bytes,
-    CommandGuard) lives in ``shared.router.ssh.RouterSsh``; this hub adds the
-    lazily-built tool and facade layers. Facades move into their modules
-    during the modular-monolith migration (see backend/modules/CLAUDE.md).
-    """
-
-    # Re-export for backward compatibility (ipset_ops, profile_healer, etc.)
-    PROTON_WG_DIR = PROTON_WG_DIR
-
-    def get_router_fingerprint(self) -> str:
-        """Stable identifier for the physical router (br-lan MAC)."""
-        try:
-            return self.exec(
-                "cat /sys/class/net/br-lan/address 2>/dev/null || true"
-            ).strip()
-        except Exception:
-            return ""
-
-    # ── Backward-compat helpers (delegate to tool layer) ─────────────────
-
-    def _uci_batch(self, section, fields, commit, add_lists=None):
-        """Delegates to ``self.uci.batch_set()``."""
-        self.uci.batch_set(section, fields, commit, add_lists)
-
-    @staticmethod
-    def _parse_uci_show(raw, prefix):
-        """Delegates to ``Uci.parse_show()``."""
-        from shared.router.tools.uci import Uci
-        return Uci.parse_show(raw, prefix)
-
-    # ── Tool Layer Properties ────────────────────────────────────────────
-
-    @property
-    def uci(self):
-        if not hasattr(self, "_uci_tool"):
-            from shared.router.tools.uci import Uci
-            self._uci_tool = Uci(self)
-        return self._uci_tool
-
-    @property
-    def ipset_tool(self):
-        if not hasattr(self, "_ipset_tool"):
-            from shared.router.tools.ipset import Ipset
-            self._ipset_tool = Ipset(self)
-        return self._ipset_tool
-
-    @property
-    def iptables(self):
-        if not hasattr(self, "_iptables_tool"):
-            from shared.router.tools.iptables import Iptables
-            self._iptables_tool = Iptables(self)
-        return self._iptables_tool
-
-    @property
-    def iproute(self):
-        if not hasattr(self, "_iproute_tool"):
-            from shared.router.tools.iproute import Iproute
-            self._iproute_tool = Iproute(self)
-        return self._iproute_tool
-
-    @property
-    def service_ctl(self):
-        if not hasattr(self, "_service_ctl_tool"):
-            from shared.router.tools.service_ctl import ServiceCtl
-            self._service_ctl_tool = ServiceCtl(self)
-        return self._service_ctl_tool
-
-    @property
-    def ip6tables(self):
-        if not hasattr(self, "_ip6tables_tool"):
-            from shared.router.tools.iptables import Ip6tables
-            self._ip6tables_tool = Ip6tables(self)
-        return self._ip6tables_tool
+class RouterAPI(RouterHub):
+    """The unlocked session's router: hub tools + VPN routing facades."""
 
     # ── Feature Layer Properties ─────────────────────────────────────────
 
@@ -151,7 +62,7 @@ class RouterAPI(RouterSsh):
     def wireguard(self):
         if not hasattr(self, "_wireguard_facade"):
             from router.facades.wireguard import RouterWireguard
-            from router.tunnel_id_alloc import next_tunnel_id
+            from shared.router.coordination.tunnel_ids import next_tunnel_id
             self._wireguard_facade = RouterWireguard(
                 self.uci, self.service_ctl, next_tunnel_id, self,
             )
@@ -161,7 +72,7 @@ class RouterAPI(RouterSsh):
     def openvpn(self):
         if not hasattr(self, "_openvpn_facade"):
             from router.facades.openvpn import RouterOpenvpn
-            from router.tunnel_id_alloc import next_tunnel_id
+            from shared.router.coordination.tunnel_ids import next_tunnel_id
             self._openvpn_facade = RouterOpenvpn(
                 self.uci, self.service_ctl, next_tunnel_id, self,
             )
@@ -171,20 +82,14 @@ class RouterAPI(RouterSsh):
     def proton_wg(self):
         if not hasattr(self, "_proton_wg_facade"):
             from router.facades.proton_wg import RouterProtonWG
-            from router.tunnel_id_alloc import next_tunnel_id
+            from shared.router.coordination.tunnel_ids import next_tunnel_id
             self._proton_wg_facade = RouterProtonWG(
                 self.uci, self.ipset_tool, self.iptables, self.iproute,
                 self.service_ctl, next_tunnel_id, self,
             )
         return self._proton_wg_facade
 
-    # ── Shared helpers ───────────────────────────────────────────────────
-
-    # ── Backward-compat ID helpers (used by tests) ────────────────────────
-
-    def _next_tunnel_id(self) -> int:
-        from router.tunnel_id_alloc import next_tunnel_id
-        return next_tunnel_id(self)
+    # ── ID helpers (used by tests) ───────────────────────────────────────
 
     def _next_peer_id(self) -> int:
         return self.wireguard._next_peer_id()

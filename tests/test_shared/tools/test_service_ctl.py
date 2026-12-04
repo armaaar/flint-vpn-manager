@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from router.tools.service_ctl import ServiceCtl
+from shared.router.tools.service_ctl import ServiceCtl
 
 
 @pytest.fixture

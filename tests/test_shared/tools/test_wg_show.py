@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from router.tools.wg_show import parse_handshake_age, parse_transfer
+from shared.router.tools.wg_show import parse_handshake_age, parse_transfer
 
 
 @pytest.fixture

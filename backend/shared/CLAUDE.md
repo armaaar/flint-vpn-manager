@@ -19,8 +19,10 @@ enforced by `.importlinter` (`tests/architecture`).
 | `persistence/secrets_manager.py` | Fernet-encrypted `secrets.enc` (master password) + the process-wide `config_store()` |
 | `persistence/sops_store.py` | SOPS-encrypted secrets (`secrets/*.enc.yaml`): auto-unlock password, split VPN credentials |
 
-`backend/router/tools/*` and `backend/router/tunnel_id_alloc.py` are
-`sys.modules` aliases of the moved modules — import from `shared` in new code.
+`router/hub.py` — `RouterHub(RouterSsh)`: the transport plus lazily-built
+tools (`uci`, `ipset_tool`, `iptables`, `ip6tables`, `iproute`,
+`service_ctl`) and `get_router_fingerprint()`. What modules get as
+`UnlockContext.router` (VPN routing's `RouterAPI` extends it with facades).
 
 ## Transport rules
 

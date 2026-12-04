@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from router.tools.iproute import Iproute
+from shared.router.tools.iproute import Iproute
 
 
 @pytest.fixture

@@ -12,7 +12,7 @@ import os
 import pytest
 
 from router.api import RouterAPI
-from router.tools import Uci, Ipset, Iptables, Iproute, ServiceCtl
+from shared.router.tools import Uci, Ipset, Iptables, Iproute, ServiceCtl
 
 
 @pytest.fixture
