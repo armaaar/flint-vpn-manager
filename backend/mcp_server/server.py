@@ -24,11 +24,11 @@ from mcp_server.tools import (
     servers,
     devices,
     settings,
-    adblock,
     logs,
     split_vpn,
 )
 from modules.activity.adapters.inbound import mcp_tools as activity_tools
+from modules.dns_filtering.adapters.inbound import mcp_tools as adblock
 from modules.lan_access.adapters.inbound import mcp_tools as lan_access
 from modules.vpn_bypass.adapters.inbound import mcp_tools as vpn_bypass
 

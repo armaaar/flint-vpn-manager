@@ -1,12 +1,10 @@
-"""Settings blueprint — App settings, server preferences, adblock, credentials."""
+"""Settings blueprint — App settings, server preferences, credentials."""
 
-from datetime import datetime, timezone
 
 from flask import Blueprint, request, jsonify
 
 import persistence.secrets_manager as sm
 from service_registry import registry as _registry
-from services.adblock_service import download_and_merge_blocklists
 from routes._helpers import require_unlocked, get_service, get_proton, get_router, log
 
 settings_bp = Blueprint("settings", __name__)
@@ -142,132 +140,6 @@ def api_remove_from_favourites(server_id):
     favourites = [s for s in config.get("server_favourites", []) if s != server_id]
     sm.update_config(server_favourites=favourites)
     return jsonify({"success": True})
-
-
-# ── Adblock ──────────────────────────────────────────────────────────────────
-
-@settings_bp.route("/api/settings/adblock", methods=["GET"])
-@require_unlocked
-def api_get_adblock_settings():
-    """Return adblock configuration + available presets."""
-    from consts import BLOCKLIST_PRESETS
-    config = sm.get_config()
-    adblock = config.get("adblock", {})
-    # Migrate legacy single-URL to sources list
-    if "blocklist_url" in adblock and "blocklist_sources" not in adblock:
-        adblock["blocklist_sources"] = [adblock.pop("blocklist_url")] if adblock["blocklist_url"] else []
-        sm.update_config(adblock=adblock)
-    return jsonify({**adblock, "presets": BLOCKLIST_PRESETS})
-
-
-@settings_bp.route("/api/settings/adblock", methods=["PUT"])
-@require_unlocked
-def api_update_adblock_settings():
-    """Update adblock configuration (blocklist_sources)."""
-    data = request.json
-    config = sm.get_config()
-    adblock = config.get("adblock", {})
-    if "blocklist_sources" in data:
-        adblock["blocklist_sources"] = data["blocklist_sources"]
-    if "custom_domains" in data:
-        # Validate: each entry should be a domain-like string
-        adblock["custom_domains"] = [
-            d.strip().lower() for d in data["custom_domains"]
-            if d.strip() and "." in d.strip()
-        ]
-    adblock.pop("blocklist_url", None)  # Remove legacy field
-    sm.update_config(adblock=adblock)
-    return jsonify(adblock)
-
-
-@settings_bp.route("/api/settings/adblock/update-now", methods=["POST"])
-@require_unlocked
-def api_update_blocklist_now():
-    """Download all selected blocklists, merge, deduplicate, upload to router."""
-    content, count, failed = download_and_merge_blocklists()
-    if content is None and not failed:
-        return jsonify({"error": "No blocklist sources configured"}), 400
-    if content is None and failed:
-        return jsonify({"error": f"All sources failed to download: {', '.join(failed)}"}), 502
-    try:
-        import hashlib
-        new_hash = hashlib.sha256(content.encode()).hexdigest()
-        config = sm.get_config()
-        adblock = config.get("adblock", {})
-        old_hash = adblock.get("blocklist_hash")
-
-        if new_hash != old_hash:
-            get_service().router.adblock.upload_blocklist(content)
-            adblock["blocklist_hash"] = new_hash
-        else:
-            log.info("Blocklist unchanged (%d domains) — skipping upload", count)
-
-        adblock["last_updated"] = datetime.now(timezone.utc).isoformat()
-        adblock["domain_count"] = count
-        sm.update_config(adblock=adblock)
-        result = {"success": True, "entries": count, "last_updated": adblock["last_updated"]}
-        if failed:
-            result["failed_sources"] = failed
-        return jsonify(result)
-    except Exception as e:
-        log.error(f"Blocklist update failed: {e}", exc_info=True)
-        return jsonify({"error": str(e)}), 500
-
-
-@settings_bp.route("/api/settings/adblock/domains", methods=["GET"])
-@require_unlocked
-def api_get_blocked_domains():
-    """Return paginated list of blocked domains with optional search.
-
-    All parsing is done on the router via awk/grep to avoid pulling
-    140K+ lines over SSH.
-    """
-    search = request.args.get("search", "").strip().lower()
-    page = int(request.args.get("page", 1))
-    limit = min(int(request.args.get("limit", 100)), 500)
-
-    try:
-        from consts import ADBLOCK_HOSTS_PATH
-        router = get_service().router
-
-        # Extract just the domain column, skip comments/localhost, sort unique
-        base_cmd = (
-            f"awk '!/^#/ && NF>=2 && $2!=\"localhost\" {{print $2}}' {ADBLOCK_HOSTS_PATH} "
-            f"2>/dev/null | sort -u"
-        )
-
-        if search:
-            # Filter + count + paginate all on router
-            filter_cmd = f"{base_cmd} | grep -i '{search}'"
-            total_str = router.exec(f"{filter_cmd} | wc -l", timeout=15).strip()
-            total = int(total_str) if total_str.isdigit() else 0
-            start = (page - 1) * limit
-            raw = router.exec(
-                f"{filter_cmd} | tail -n +{start + 1} | head -n {limit}",
-                timeout=15,
-            ).strip()
-        else:
-            # Count + paginate on router
-            total_str = router.exec(f"{base_cmd} | wc -l", timeout=15).strip()
-            total = int(total_str) if total_str.isdigit() else 0
-            start = (page - 1) * limit
-            raw = router.exec(
-                f"{base_cmd} | tail -n +{start + 1} | head -n {limit}",
-                timeout=15,
-            ).strip()
-
-        page_domains = [d for d in raw.splitlines() if d.strip()] if raw else []
-
-        return jsonify({
-            "domains": page_domains,
-            "total": total,
-            "page": page,
-            "limit": limit,
-            "has_more": start + limit < total,
-        })
-    except Exception as e:
-        log.error(f"Failed to read blocked domains: {e}")
-        return jsonify({"domains": [], "total": 0, "page": 1, "has_more": False})
 
 
 # ── Credentials ──────────────────────────────────────────────────────────────

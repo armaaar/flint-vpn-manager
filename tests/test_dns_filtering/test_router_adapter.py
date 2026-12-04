@@ -1,11 +1,12 @@
-"""Tests for RouterAdblock facade — blocklist injection into per-tunnel dnsmasq."""
+"""RouterAdblock (dns_filtering router adapter) — blocklist injection into per-tunnel dnsmasq."""
 
 from unittest.mock import MagicMock, patch, call
 
 import pytest
 
-from consts import ADBLOCK_HOSTS_PATH
-from router.facades.adblock import RouterAdblock, _IFACES_FILE, _SNIPPET_NAME
+from modules.dns_filtering.adapters.outbound.router_adblock import (
+    ADBLOCK_HOSTS_PATH, RouterAdblock, _IFACES_FILE, _SNIPPET_NAME,
+)
 
 
 @pytest.fixture
@@ -14,17 +15,17 @@ def adblock(uci, ipset, iptables, service_ctl, ssh):
 
 
 class TestBlocklistCheck:
-    def test_blocklist_has_content_true(self, adblock, ssh):
+    def testhas_blocklist_true(self, adblock, ssh):
         ssh.exec.return_value = "5000"
-        assert adblock._blocklist_has_content() is True
+        assert adblock.has_blocklist() is True
 
-    def test_blocklist_has_content_false(self, adblock, ssh):
+    def testhas_blocklist_false(self, adblock, ssh):
         ssh.exec.return_value = "0"
-        assert adblock._blocklist_has_content() is False
+        assert adblock.has_blocklist() is False
 
-    def test_blocklist_has_content_error(self, adblock, ssh):
+    def testhas_blocklist_error(self, adblock, ssh):
         ssh.exec.return_value = "not a number"
-        assert adblock._blocklist_has_content() is False
+        assert adblock.has_blocklist() is False
 
 
 class TestSyncAdblock:
@@ -36,7 +37,7 @@ class TestSyncAdblock:
         mock_fw.assert_called_once_with(set())
 
     def test_blocklist_empty_removes_all(self, adblock, ssh):
-        with patch.object(adblock, "_blocklist_has_content", return_value=False), \
+        with patch.object(adblock, "has_blocklist", return_value=False), \
              patch.object(adblock, "_remove_all_snippets") as mock_remove, \
              patch.object(adblock, "_write_firewall_include") as mock_fw:
             adblock.sync_adblock({"wgclient1"})
@@ -45,7 +46,7 @@ class TestSyncAdblock:
 
     def test_injects_snippets_and_sighup(self, adblock, ssh):
         ifaces = {"wgclient1", "wgclient2"}
-        with patch.object(adblock, "_blocklist_has_content", return_value=True), \
+        with patch.object(adblock, "has_blocklist", return_value=True), \
              patch.object(adblock, "_read_ifaces_file", return_value=set()), \
              patch.object(adblock, "_sighup_dnsmasq") as mock_hup:
             adblock.sync_adblock(ifaces)
@@ -61,7 +62,7 @@ class TestSyncAdblock:
 
     def test_removes_stale_snippets(self, adblock, ssh):
         """When a tunnel loses adblock, its snippet should be removed."""
-        with patch.object(adblock, "_blocklist_has_content", return_value=True), \
+        with patch.object(adblock, "has_blocklist", return_value=True), \
              patch.object(adblock, "_read_ifaces_file",
                           return_value={"wgclient1", "wgclient2"}), \
              patch.object(adblock, "_sighup_dnsmasq"):
@@ -72,7 +73,7 @@ class TestSyncAdblock:
 
     def test_main_dnsmasq_injection(self, adblock, ssh):
         """No-VPN profiles inject into /tmp/dnsmasq.d/ (main)."""
-        with patch.object(adblock, "_blocklist_has_content", return_value=True), \
+        with patch.object(adblock, "has_blocklist", return_value=True), \
              patch.object(adblock, "_read_ifaces_file", return_value=set()), \
              patch.object(adblock, "_sighup_dnsmasq"):
             adblock.sync_adblock({"main"})
@@ -223,3 +224,19 @@ class TestCleanupOldRedirectIPv6:
         adblock_v6._cleanup_old_redirect_infra()
         iptables.delete_chain.assert_called_once()
         ip6tables.delete_chain.assert_called_once()
+
+
+class TestSearchDomains:
+    def test_pages_on_the_router(self, adblock, ssh):
+        ssh.exec.side_effect = ["42", "a.example\nb.example\n"]
+        total, domains = adblock.search_domains("", 10, 2)
+        assert (total, domains) == (42, ["a.example", "b.example"])
+        assert "tail -n +11 | head -n 2" in ssh.exec.call_args_list[1].args[0]
+
+    def test_search_is_quoted_literal(self, adblock, ssh):
+        """The search term reaches the router shell: it must be quoted and
+        matched literally (it used to be pasted into ``grep -i '...'``)."""
+        ssh.exec.side_effect = ["0", ""]
+        adblock.search_domains("x'; reboot; echo '", 0, 10)
+        cmd = ssh.exec.call_args_list[0].args[0]
+        assert "grep -iF -- 'x'\"'\"'; reboot; echo '\"'\"''" in cmd

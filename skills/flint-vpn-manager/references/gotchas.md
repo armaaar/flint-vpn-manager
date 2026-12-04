@@ -110,7 +110,7 @@ Example: `xmpp-edge.chat.si.riotgames.com` resolves to NXDOMAIN via Proton's DNS
 ## Adblock
 
 ### Blocklist file missing = silent disable
-`sync_adblock()` checks `_blocklist_has_content()` before acting. If `/etc/fvpn/blocklist.hosts` is missing or empty, the snippets are removed and nothing is blocked — **without warning the user**. If the user thinks adblock is on but it isn't, check the file first.
+`sync_adblock()` checks `has_blocklist()` before acting. If `/etc/fvpn/blocklist.hosts` is missing or empty, the snippets are removed and nothing is blocked — **without warning the user**. If the user thinks adblock is on but it isn't, check the file first.
 
 ### Entries are dual-stack
 ```

@@ -1,4 +1,4 @@
-"""Tests for settings blueprint — config, server prefs, adblock, credentials."""
+"""Tests for settings blueprint — config, server prefs, credentials."""
 
 from unittest.mock import patch, MagicMock
 
@@ -160,20 +160,3 @@ class TestMasterPassword:
                 "new_password": "newpass",
             })
         assert resp.status_code == 400
-
-
-class TestAdblock:
-    def test_get_adblock_settings(self, client):
-        with patch("routes.settings.sm") as mock_sm:
-            mock_sm.get_config.return_value = {"adblock": {"blocklist_sources": []}}
-            resp = client.get("/api/settings/adblock")
-        assert resp.status_code == 200
-        assert "presets" in resp.json
-
-    def test_update_adblock_settings(self, client):
-        with patch("routes.settings.sm") as mock_sm:
-            mock_sm.get_config.return_value = {"adblock": {}}
-            resp = client.put("/api/settings/adblock", json={
-                "blocklist_sources": ["https://example.com/list.txt"],
-            })
-        assert resp.status_code == 200

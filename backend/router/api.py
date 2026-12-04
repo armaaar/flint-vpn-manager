@@ -3,7 +3,8 @@
 Two-layer architecture:
   - **Tool layer** (router_tools/): Uci, Ipset, Iptables, Iproute, ServiceCtl
   - **Feature layer**: RouterPolicy, RouterTunnel, RouterFirewall, RouterDevices,
-    RouterWireguard, RouterOpenvpn, RouterProtonWG, RouterAdblock
+    RouterWireguard, RouterOpenvpn, RouterProtonWG
+    (DNS filtering: modules/dns_filtering)
     (LAN access: modules/lan_access, still exposed as ``lan_access``)
 
 The SSH transport is inherited from ``shared.router.ssh.RouterSsh``; this
@@ -138,16 +139,6 @@ class RouterAPI(RouterSsh):
                 self.policy, self,
             )
         return self._devices_facade
-
-    @property
-    def adblock(self):
-        if not hasattr(self, "_adblock_facade"):
-            from router.facades.adblock import RouterAdblock
-            self._adblock_facade = RouterAdblock(
-                self.uci, self.ipset_tool, self.iptables, self.service_ctl, self,
-                ip6tables=self.ip6tables,
-            )
-        return self._adblock_facade
 
     @property
     def lan_access(self):

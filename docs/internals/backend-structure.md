@@ -4,7 +4,7 @@ The backend is a **modular monolith** in transition
 ([ADR 0001](../adr/0001-modular-monolith-hexagonal.md)):
 
 - `modules/<name>/` — bounded-context modules, hexagonal inside (domain /
-  application + ports / adapters). Today: `activity`, `vpn_bypass`, `lan_access`. Rules:
+  application + ports / adapters). Today: `activity`, `vpn_bypass`, `lan_access`, `dns_filtering`. Rules:
   [backend/modules/CLAUDE.md](../../backend/modules/CLAUDE.md).
 - `shared/` — the shared kernel: SSH transport + `CommandGuard`, generic CLI
   tools, router-resource coordinators, `Module` protocol, `BackgroundJob`.
@@ -49,6 +49,7 @@ backend/
 ├── modules/                        # Bounded contexts (see backend/modules/CLAUDE.md)
 │   ├── vpn_bypass/                 # VPN bypass exceptions (FVPN_BYPASS chain, table 1008, presets)
 │   ├── lan_access/                 # LAN networks, zone forwardings, isolation, IPv6, device exceptions
+│   ├── dns_filtering/              # ad/tracker blocklist → addn-hosts in per-group dnsmasq; daily refresh
 │   └── activity/                   # per-device DNS / connection / usage history (DuckDB)
 │       ├── module.py               # public API + wiring (ActivityModule)
 │       ├── domain/                 # pure parsers, attribution, ingest
@@ -61,7 +62,7 @@ backend/
 │   ├── auth.py                     # /api/status, /api/setup, /api/unlock, /api/lock
 │   ├── profiles.py                 # Profile CRUD, server selection, tunnel control, refresh, latency
 │   ├── devices.py                  # /api/devices — listing, labeling, assignment
-│   ├── settings.py                 # /api/settings/*, server prefs, adblock, credentials
+│   ├── settings.py                 # /api/settings/*, server prefs, credentials
 │   ├── stream.py                   # /api/stream — SSE live updates (10s tick)
 │   ├── logs.py                     # /api/logs — log file listing, reading, clearing
 │
@@ -87,14 +88,12 @@ backend/
 │       ├── wireguard.py            # Kernel WG peer CRUD + live hot-swap
 │       ├── openvpn.py              # OpenVPN client CRUD
 │       ├── proton_wg.py            # Userspace WG TCP/TLS full lifecycle
-│       ├── adblock.py              # DNS blocking via addn-hosts injection into per-tunnel dnsmasq
 │
 ├── services/                       # Business logic orchestrators (no SSH, no Flask)
 │   ├── vpn_service.py              # Top-level facade: composes ProfileService + DeviceService + sync
 │   ├── profile_service.py          # Profile CRUD + mutations (create, delete, change_type, switch_server, change_protocol)
 │   ├── profile_list_builder.py     # Read-only profile list query (merges router + local + Proton)
 │   ├── backup_service.py           # Profile store backup/restore to router
-│   ├── adblock_service.py          # Blocklist download and merge
 │   ├── device_service.py           # Device discovery, assignment, labeling, caching
 │
 ├── proton_vpn/                     # ProtonVPN API integration
@@ -127,7 +126,6 @@ backend/
         ├── servers.py               # browse, countries, ports, latency, preferences
         ├── devices.py               # list, assign, label, refresh
         ├── settings.py              # get, update, location, vpn-status
-        ├── adblock.py               # get, update, force-update, search
         └── logs.py                  # list, read, clear
 ```
 
@@ -202,7 +200,7 @@ Legacy blueprints, one per route domain (migrated areas serve theirs from `modul
 | `auth.py` | 4 | Status, setup, unlock (bootstraps all services), lock |
 | `profiles.py` | 17 | Profile CRUD, server selection, tunnel control, refresh, latency |
 | `devices.py` | 3 | Device listing, labeling, assignment |
-| `settings.py` | 12 | App settings, server prefs, adblock, credentials |
+| `settings.py` | 8 | App settings, server prefs, credentials |
 | `stream.py` | 1 | SSE live updates (10s tick: health, devices, smart protocol) |
 | `logs.py` | 3 | Log file listing, reading, clearing |
 
@@ -216,7 +214,6 @@ Orchestrators that combine router operations, Proton API calls, and local persis
 | `profile_service.py` | Profile CRUD + mutations (~680 lines). `create`, `update`, `delete`, `change_type`, `switch_server`, `change_protocol`, `reorder`, `set_guest`. Uses callbacks for cross-cutting sync. |
 | `profile_list_builder.py` | Read-only profile list query (~244 lines). Merges router rules + local store + Proton server data. |
 | `backup_service.py` | Profile store backup/restore to router. Silent disaster recovery on unlock. |
-| `adblock_service.py` | Blocklist download, merge, and deduplication. |
 | `device_service.py` | Device discovery (`build_devices_live`), assignment (`assign_device`), labeling, TTL-based caching. Branches by protocol: kernel WG/OVPN → router, proton-wg → ipset, non-VPN → local store. |
 
 ### `proton_vpn/` — ProtonVPN Integration
@@ -333,6 +330,7 @@ tests/
 ├── test_ipset_ops.py               # IpsetOps tests
 ├── test_noint_sync.py              # NoInternet sync tests
 ├── test_lan_access/                # lan_access module: service, router adapter, http, module
+├── test_dns_filtering/             # dns_filtering module: service, router adapter, http, module
 ├── test_protocol_limits.py         # Protocol limits tests
 ├── test_latency_probe.py           # Latency probe tests
 ├── test_proton_api.py              # ProtonVPN API tests
@@ -355,8 +353,7 @@ tests/
 │   ├── test_wireguard.py
 │   ├── test_openvpn.py
 │   ├── test_devices.py
-│   ├── test_proton_wg.py
-│   └── test_adblock.py
+│   └── test_proton_wg.py
 └── test_routes/                    # Flask route endpoint tests
     ├── conftest.py                 # Flask test client + mock registry
     ├── test_auth.py

@@ -59,9 +59,11 @@ def configure_logging() -> None:
 def build_modules() -> list:
     """Construct every bounded-context module. Order = unlock order."""
     from modules.activity.module import ActivityModule
+    from modules.dns_filtering.module import DnsFilteringModule
     from modules.lan_access.module import LanAccessModule
     from modules.vpn_bypass.module import VpnBypassModule
-    return [LanAccessModule(), VpnBypassModule(), ActivityModule(DATA_DIR)]
+    return [LanAccessModule(), DnsFilteringModule(), VpnBypassModule(),
+            ActivityModule(DATA_DIR)]
 
 
 def legacy_blueprints() -> list:

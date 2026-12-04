@@ -33,17 +33,17 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 - **Symptom**: Unlock repeatedly took 21–35s because the full HaGeZi blocklist was re-downloaded and re-uploaded on every boot.
 - **Root cause**: `AutoOptimizer._last_blocklist_check_date` was in-memory only; on every process start it was `None`, so the first optimizer tick always re-ran `check_and_update_blocklist()` regardless of router state.
 - **Debug**: Traced unlock flow in `routes/auth.py`; saw optimizer poll_loop always calling the update on first tick; inspected `adblock.last_updated` in `config.json`.
-- **Fix**: Three layers — (1) seed `_last_blocklist_check_date` from persisted `adblock.last_updated` at init; (2) first-tick short-circuit via `router.adblock._blocklist_has_content()` SSH `grep -c`; (3) SHA-256 `blocklist_hash` dedup so identical content doesn't re-upload.
+- **Fix**: Three layers — (1) seed the last-check date from persisted `adblock.last_updated` at init; (2) first-check short-circuit via the router adapter's `has_blocklist()` (SSH `grep -c`); (3) SHA-256 `blocklist_hash` dedup so identical content doesn't re-upload. Now `DnsFilteringService.daily_update` (module `dns_filtering`, its own daily job — no longer in the auto-optimizer).
 
 #### Adblock silently degrades when blocklist file is missing `ACTIVE`
 - **Symptom**: Fresh router / deleted `blocklist.hosts` — profiles still showed `adblock: true`, but nothing was being blocked. No warning, no re-fetch.
-- **Root cause**: `sync_adblock()` ([backend/router/facades/adblock.py](backend/router/facades/adblock.py#L83-L128)) calls `_blocklist_has_content()`; if the file is missing it removes all snippets and returns silently.
-- **Debug**: `ls /etc/fvpn/blocklist.hosts`, read `_blocklist_has_content` path.
+- **Root cause**: `sync_adblock()` ([backend/modules/dns_filtering/adapters/outbound/router_adblock.py](backend/modules/dns_filtering/adapters/outbound/router_adblock.py)) calls `has_blocklist()`; if the file is missing it removes all snippets and returns silently.
+- **Debug**: `ls /etc/fvpn/blocklist.hosts`, read the `has_blocklist` path.
 - **Fix (recommended, documented in audit but not yet applied)**: when `ifaces` is non-empty but blocklist is missing, trigger a re-fetch from `config.json` adblock sources.
 
 #### Test `MagicMock` triggers "already on router — skipping" branch `ACTIVE`
 - **Symptom**: `test_auto_optimizer` tests failed: `download_and_merge_blocklists to have been called once. Called 0 times.`
-- **Root cause**: The "skip download if blocklist is on router" optimization calls `router.adblock._blocklist_has_content()`. `MagicMock()` returns truthy for any call, so the skip fired and the mocked download was bypassed.
+- **Root cause**: The "skip download if blocklist is on router" optimization calls the router's `has_blocklist()`. `MagicMock()` returns truthy for any call, so the skip fired and the mocked download was bypassed.
 - **Debug**: Read `[INFO] Blocklist already on router — skipping startup download` in captured pytest output.
 - **Fix**: Tests that exercise the download path seed `opt._last_blocklist_check_date = "2026-04-08"` (or similar) to simulate a day boundary.
 
@@ -424,7 +424,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 #### REDIRECT-based adblock + avahi port collision `OBSOLETE`
 - **Symptom**: Blocking dnsmasq was set to listen on 5353 (mDNS port); avahi already owned it. dnsmasq never started; REDIRECT rules sent DNS to a dead port; internet died.
 - **Root cause**: `ADBLOCK_PORT=5353` collision with avahi.
-- **Why obsolete**: The entire REDIRECT-based adblock subsystem was replaced with per-tunnel `addn-hosts` snippets injected into each dnsmasq instance's conf-dir. No separate blocking dnsmasq, no REDIRECT, no port conflict. `_cleanup_old_redirect_infra()` in [backend/router/facades/adblock.py:234-243](backend/router/facades/adblock.py#L234-L243) migrates any leftover legacy state on first sync.
+- **Why obsolete**: The entire REDIRECT-based adblock subsystem was replaced with per-tunnel `addn-hosts` snippets injected into each dnsmasq instance's conf-dir. No separate blocking dnsmasq, no REDIRECT, no port conflict. `_cleanup_old_redirect_infra()` in [backend/modules/dns_filtering/adapters/outbound/router_adblock.py](backend/modules/dns_filtering/adapters/outbound/router_adblock.py) migrates any leftover legacy state on first sync.
 - **Lesson (still active)**: **Anything binding to a port on OpenWrt: check `netstat -tlnup | grep <port>` first.** Common inhabitants: 53 (dnsmasq), 5353 (avahi), 67/68 (dnsmasq DHCP), 80/443 (uhttpd).
 
 #### Adblock dnsmasq not answering UDP on `0.0.0.0` `OBSOLETE`

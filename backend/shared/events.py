@@ -31,8 +31,9 @@ class GroupDeleted:
 
 @dataclass(frozen=True)
 class GroupChanged:
-    """A group's type, tunnel or routing changed (not cosmetic edits)."""
-    group_id: str
+    """A group's type, tunnel, routing or DNS options changed (not cosmetic
+    edits). ``group_id`` None = one or more groups, not specified."""
+    group_id: Optional[str] = None
 
 
 @dataclass(frozen=True)

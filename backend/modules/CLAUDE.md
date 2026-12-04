@@ -57,4 +57,5 @@ modules/<name>/
 | `activity` | new — per-device DNS / connection / usage history (DuckDB) |
 | `vpn_bypass` | migrated — bypass exceptions + presets; reacts to `GroupDeleted` |
 | `lan_access` | migrated — networks, zone rules, isolation, IPv6, device exceptions; publishes `NetworksChanged`; `RouterAPI.lan_access` returns its adapter for legacy readers |
-| `dns_filtering`, `split_vpn`, `devices`, `vpn_routing` | still legacy (`services/`, `router/facades/`, `routes/`); migrate one per commit, smallest first |
+| `dns_filtering` | migrated — blocklist settings/download/upload, daily refresh job, re-targets dnsmasq on `GroupChanged` |
+| `split_vpn`, `devices`, `vpn_routing` | still legacy (`services/`, `router/facades/`, `routes/`); migrate one per commit, smallest first |

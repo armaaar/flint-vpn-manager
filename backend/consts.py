@@ -29,49 +29,6 @@ PROTO_DEFAULT_MTU = {
 # IPv6 minimum MTU; never clamp below this on a v6-enabled tunnel.
 MTU_FLOOR_V6 = 1280
 
-# DNS ad blocking
-ADBLOCK_HOSTS_PATH = "/etc/fvpn/blocklist.hosts"
-ADBLOCK_RULES_SCRIPT = "/etc/fvpn/adblock_rules.sh"
-
-BLOCKLIST_PRESETS = {
-    "hagezi-light": {
-        "name": "HaGeZi Light",
-        "description": "Balanced — minimal false positives (~140K domains)",
-        "url": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/light.txt",
-        "info_url": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/light.txt",
-    },
-    "hagezi-multi": {
-        "name": "HaGeZi Multi",
-        "description": "Recommended — ads, trackers, analytics (~320K domains)",
-        "url": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/multi.txt",
-        "info_url": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/multi.txt",
-    },
-    "hagezi-pro": {
-        "name": "HaGeZi Pro",
-        "description": "Aggressive — comprehensive blocking (~420K domains)",
-        "url": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/pro.txt",
-        "info_url": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/pro.txt",
-    },
-    "hagezi-ultimate": {
-        "name": "HaGeZi Ultimate",
-        "description": "Maximum blocking — may have false positives (~580K domains)",
-        "url": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/ultimate.txt",
-        "info_url": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/ultimate.txt",
-    },
-    "hagezi-tif": {
-        "name": "HaGeZi Threat Intelligence",
-        "description": "Malware, cryptojacking, scam, phishing (~1.1M domains)",
-        "url": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/tif.txt",
-        "info_url": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/tif.txt",
-    },
-    "steven-black": {
-        "name": "Steven Black Unified",
-        "description": "Popular community list — ads + malware (~90K domains)",
-        "url": "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
-        "info_url": "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
-    },
-}
-
 # IPv6 dual-stack support
 IPV6_FWD_SCRIPT = "/etc/fvpn/ipv6_forward.sh"  # owner: shared.router.coordination.ipv6_forward
 IPV6_MANGLE_SCRIPT = "/etc/fvpn/ipv6_mangle_rules.sh"

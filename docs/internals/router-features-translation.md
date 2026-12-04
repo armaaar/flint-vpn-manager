@@ -770,7 +770,7 @@ opkg list-installed | grep dnsmasq-full
 
 DNS-level blocking via hosts-file injection into each relevant dnsmasq instance. Per-profile opt-in via `adblock: true` in `profile_store.json`.
 
-Source: [backend/router/facades/adblock.py](backend/router/facades/adblock.py) and [backend/services/adblock_service.py](backend/services/adblock_service.py).
+Source: [backend/modules/dns_filtering/adapters/outbound/router_adblock.py](backend/modules/dns_filtering/adapters/outbound/router_adblock.py) and [backend/modules/dns_filtering/application/service.py](backend/modules/dns_filtering/application/service.py) (module `dns_filtering`).
 
 ### Blocklist construction
 Downloads and merges selected presets (HaGeZi Light/Multi/Pro/Ultimate/TIF, Steven Black) plus user custom domains. Deduplicates. Writes to `/etc/fvpn/blocklist.hosts` with dual-stack entries:

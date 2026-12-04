@@ -12,16 +12,10 @@ import logging
 import threading
 
 import persistence.profile_store as ps
-import persistence.secrets_manager as sm
 import router.noint_sync as noint_sync
 from consts import (
     HEALTH_RED,
-    PROFILE_TYPE_NO_INTERNET,
-    PROFILE_TYPE_NO_VPN,
-    PROFILE_TYPE_VPN,
     PROTO_WIREGUARD,
-    PROTO_WIREGUARD_TCP,
-    PROTO_WIREGUARD_TLS,
 )
 from vpn.tunnel_strategy import get_strategy
 from vpn.protocol_limits import MAX_WG_GROUPS, MAX_OVPN_GROUPS, MAX_PWG_GROUPS
@@ -208,66 +202,10 @@ class VPNService:
     # ── DNS Ad Block Sync ───────────────────────────────────────────────────
 
     def sync_adblock_to_router(self):
-        """Sync DNS ad-block by injecting blocklists into per-tunnel dnsmasq instances."""
-        try:
-            store_data = ps.load()
-            profiles = store_data.get("profiles", [])
-
-            # Prefetch all route_policy rules in one SSH call
-            rp_rules = self.router.uci.show("route_policy")
-
-            adblock_ifaces = set()
-            for p in profiles:
-                if not p.get("adblock"):
-                    continue
-                ptype = p.get("type")
-                if ptype == PROFILE_TYPE_NO_INTERNET:
-                    continue
-                if ptype == PROFILE_TYPE_VPN:
-                    ri = p.get("router_info", {})
-                    vpn_proto = ri.get("vpn_protocol", "")
-                    if vpn_proto in (PROTO_WIREGUARD_TCP, PROTO_WIREGUARD_TLS):
-                        # proton-wg tunnels have their own per-tunnel dnsmasq
-                        tunnel_name = ri.get("tunnel_name")
-                        if tunnel_name:
-                            adblock_ifaces.add(tunnel_name)
-                    else:
-                        rule_name = ri.get("rule_name")
-                        if rule_name:
-                            via = rp_rules.get(rule_name, {}).get("via", "")
-                            if via and via != "novpn":
-                                adblock_ifaces.add(via)
-                elif ptype == PROFILE_TYPE_NO_VPN:
-                    adblock_ifaces.add("main")
-
-            # If profiles want adblock but the blocklist is missing on the
-            # router (e.g. after a router replacement), re-download it from
-            # the configured sources before syncing.
-            if adblock_ifaces and not self.router.adblock._blocklist_has_content():
-                self._redownload_blocklist()
-
-            self.router.adblock.sync_adblock(adblock_ifaces)
-        except Exception as e:
-            log.warning(f"Adblock sync failed: {e}")
-
-    def _redownload_blocklist(self):
-        """Re-download and upload the blocklist from configured sources."""
-        from services.adblock_service import download_and_merge_blocklists
-        try:
-            content, count, failed = download_and_merge_blocklists()
-            if content:
-                import hashlib
-                self.router.adblock.upload_blocklist(content)
-                # Persist hash so auto-optimizer can skip redundant uploads
-                adblock = sm.get_config().get("adblock", {})
-                adblock["blocklist_hash"] = hashlib.sha256(content.encode()).hexdigest()
-                adblock["domain_count"] = count
-                sm.update_config(adblock=adblock)
-                log.info(f"Adblock: re-downloaded blocklist ({count} domains)")
-            if failed:
-                log.warning(f"Adblock: some sources failed: {failed}")
-        except Exception as e:
-            log.warning(f"Adblock: blocklist re-download failed: {e}")
+        """Groups' DNS targets may have changed: the dns_filtering module
+        (subscribed to ``GroupChanged``) re-targets the blocklist."""
+        from shared.events import GroupChanged, bus
+        bus.publish(GroupChanged())
 
     # ── Device operations (delegate to DeviceService) ───────────────────────
 

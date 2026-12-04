@@ -1,4 +1,4 @@
-"""Router adblock facade — blocklist injection into per-tunnel dnsmasq instances.
+"""Router adapter for DNS filtering — blocklist injection into per-tunnel dnsmasq instances.
 
 Instead of running a separate blocking dnsmasq with iptables REDIRECT (which
 breaks GL.iNet's per-tunnel conntrack zones and kills DNS for VPN-marked
@@ -19,12 +19,15 @@ The raw ``ssh`` handle is kept for file operations and process signaling.
 """
 
 import logging
+import shlex
 
-from consts import ADBLOCK_HOSTS_PATH, ADBLOCK_RULES_SCRIPT
 from shared.router.coordination.dnsmasq import DnsmasqInstances
 from shared.router.coordination.uci_lock import uci_atomic
 
 log = logging.getLogger("flintvpn")
+
+ADBLOCK_HOSTS_PATH = "/etc/fvpn/blocklist.hosts"
+ADBLOCK_RULES_SCRIPT = "/etc/fvpn/adblock_rules.sh"
 
 # Config snippet injected into each target dnsmasq conf-dir
 _SNIPPET_NAME = "fvpn-adblock"
@@ -69,7 +72,7 @@ class RouterAdblock:
 
     # ── Health checks ──────────────────────────────────────────────────
 
-    def _blocklist_has_content(self) -> bool:
+    def has_blocklist(self) -> bool:
         """Check if the blocklist file exists and has entries."""
         result = self._ssh.exec(
             f"[ -s {ADBLOCK_HOSTS_PATH} ] && "
@@ -95,7 +98,7 @@ class RouterAdblock:
             self._cleanup_old_redirect_infra()
             self._legacy_cleaned = True
 
-        if not ifaces or not self._blocklist_has_content():
+        if not ifaces or not self.has_blocklist():
             self._remove_all_snippets()
             self._write_firewall_include(set())
             log.info("Adblock disabled: %s",
@@ -137,6 +140,22 @@ class RouterAdblock:
         log.info("Blocklist uploaded (%d bytes)", len(content))
         if self._read_ifaces_file():
             self._sighup_dnsmasq()
+
+    # ── Search ─────────────────────────────────────────────────────────
+
+    def search_domains(self, search: str, offset: int, limit: int) -> tuple[int, list[str]]:
+        """(total matches, one page of domains) — filtered and paged on the
+        router (the list has 100K+ lines). *search* is a literal substring."""
+        cmd = (f"awk '!/^#/ && NF>=2 && $2!=\"localhost\" {{print $2}}' "
+               f"{ADBLOCK_HOSTS_PATH} 2>/dev/null | sort -u")
+        if search:
+            cmd += f" | grep -iF -- {shlex.quote(search)}"
+        total_str = self._ssh.exec(f"{cmd} | wc -l", timeout=15).strip()
+        total = int(total_str) if total_str.isdigit() else 0
+        raw = self._ssh.exec(
+            f"{cmd} | tail -n +{int(offset) + 1} | head -n {int(limit)}", timeout=15,
+        ).strip()
+        return total, [d for d in raw.splitlines() if d.strip()]
 
     # ── Full teardown ──────────────────────────────────────────────────
 

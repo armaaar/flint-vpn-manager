@@ -4,7 +4,7 @@ Detailed descriptions of the legacy Python modules (files) in the backend. For t
 
 Bounded-context **modules** (`backend/modules/<name>/`) are documented in
 their own `CLAUDE.md` and internals doc. Today: `activity` →
-[activity-internals.md](activity-internals.md), `vpn_bypass`, `lan_access`
+[activity-internals.md](activity-internals.md), `vpn_bypass`, `lan_access`, `dns_filtering`
 (their `CLAUDE.md`). Shared kernel
 (`backend/shared/`) → [backend/shared/CLAUDE.md](../../backend/shared/CLAUDE.md).
 
@@ -26,14 +26,14 @@ Holds `ProtonAPI`, `RouterAPI`, and `VPNService` instances plus the `session_unl
 `PROFILE_TYPES`, `LAN_STATES`, `PROTOCOLS`, `ADBLOCK_*` — used across modules to avoid magic strings.
 
 ### `mcp_server/` — MCP server for Claude AI integration
-Exposes the Flint VPN Manager REST API as 52 MCP tools so a Claude session with no project context can manage the local network. Uses `FastMCP` (from the `mcp` SDK) with stdio transport. The server is a thin HTTP client that calls `localhost:5000` — no direct service imports. Tool modules: session, groups, tunnels, servers, devices, settings, adblock, logs, split_vpn, plus each module's `adapters/inbound/mcp_tools.py` (activity, vpn_bypass, lan_access).
+Exposes the Flint VPN Manager REST API as 52 MCP tools so a Claude session with no project context can manage the local network. Uses `FastMCP` (from the `mcp` SDK) with stdio transport. The server is a thin HTTP client that calls `localhost:5000` — no direct service imports. Tool modules: session, groups, tunnels, servers, devices, settings, logs, split_vpn, plus each module's `adapters/inbound/mcp_tools.py` (activity, vpn_bypass, lan_access, dns_filtering).
 
 ---
 
 ## `router/` — Router Communication
 
 ### `router/api.py` — SSH transport + facade hub
-SSH transport (Paramiko + key auth, connect/exec/write_file/read_file) plus lazy-loaded properties for two layers: **tool layer** (`uci`, `ipset_tool`, `iptables`, `iproute`, `service_ctl`) and **feature layer** (`policy`, `tunnel`, `firewall`, `devices`, `wireguard`, `openvpn`, `proton_wg`, `adblock`, `lan_access`). ~270 lines — pure hub, no business logic.
+SSH transport (Paramiko + key auth, connect/exec/write_file/read_file) plus lazy-loaded properties for two layers: **tool layer** (`uci`, `ipset_tool`, `iptables`, `iproute`, `service_ctl`) and **feature layer** (`policy`, `tunnel`, `firewall`, `devices`, `wireguard`, `openvpn`, `proton_wg`, `lan_access` → the lan_access module's adapter). ~270 lines — pure hub, no business logic.
 
 ### `router/types.py` — TypedDicts for router data
 `WgRouterInfo`, `OvpnRouterInfo`, `ProtonWgRouterInfo`, `TunnelStatus`, `DhcpLease`, `FlintVpnRule`. Provides IDE autocompletion and type safety for the dicts returned by facades.
@@ -69,7 +69,7 @@ One facade per router subsystem. Each receives its tool dependencies via constru
 - **`wireguard.py`** — `RouterWireguard(uci, service_ctl, alloc_tunnel_id, ssh)`: Kernel WG peer creation (`upload_wireguard_config`), live hot-swap via `wg set` (`update_wireguard_peer_live`), deletion. Peer IDs: 9001-9050.
 - **`openvpn.py`** — `RouterOpenvpn(uci, service_ctl, alloc_tunnel_id, ssh)`: OVPN client config management, `.ovpn` + auth file writing, route policy rules. Client IDs: 9051-9099.
 - **`proton_wg.py`** — `RouterProtonWG(uci, ipset, iptables, iproute, service_ctl, alloc_tunnel_id, ssh)`: Full proton-wg lifecycle: process start/stop, interface creation, iproute2 routing, firewall zones, iptables mangle rules, init.d boot persistence. 4 slots (protonwg0-3). Per-tunnel dnsmasq for DNS isolation (`_start_proton_wg_dnsmasq`/`_stop_proton_wg_dnsmasq`): creates dnsmasq config, conf-dir, resolv-file, CT zone rules, and DNS REDIRECT to match the firmware's per-tunnel DNS mechanism. DNS port formula: `2000 + (mark >> 12) * 100 + 53`. Also `update_config_live()` (zero-flicker server switch) and `update_tunnel_env()` (tunnel ID healing).
-- **`adblock.py`** — `RouterAdblock(uci, ipset, iptables, service_ctl, ssh, ip6tables=None)`: Injects `addn-hosts` blocklist directives into per-tunnel dnsmasq conf-dirs (`/tmp/dnsmasq.d.<iface>/`). Each VPN tunnel's dnsmasq picks up the blocklist via its conf-dir; no-VPN uses the main dnsmasq at `/tmp/dnsmasq.d/`. `sync_adblock(ifaces)` manages snippet injection/removal and persists interface list for firewall-reload recovery. Includes one-time legacy cleanup (`_cleanup_old_redirect_infra`) for migration from the old separate-dnsmasq + ipset + iptables REDIRECT approach. Safety: snippets only injected when the blocklist file has content.
+- **`adblock`** (now `modules/dns_filtering/adapters/outbound/router_adblock.py`) — `RouterAdblock(uci, ipset, iptables, service_ctl, ssh, ip6tables=None)`: Injects `addn-hosts` blocklist directives into per-tunnel dnsmasq conf-dirs (`/tmp/dnsmasq.d.<iface>/`). Each VPN tunnel's dnsmasq picks up the blocklist via its conf-dir; no-VPN uses the main dnsmasq at `/tmp/dnsmasq.d/`. `sync_adblock(ifaces)` manages snippet injection/removal and persists interface list for firewall-reload recovery. Includes one-time legacy cleanup (`_cleanup_old_redirect_infra`) for migration from the old separate-dnsmasq + ipset + iptables REDIRECT approach. Safety: snippets only injected when the blocklist file has content.
 - **`lan_access`** (now `modules/lan_access/adapters/outbound/router_lan_access.py`; `RouterAPI.lan_access` still returns it) — `RouterLanAccess(uci, iptables, service_ctl, ssh)`: Network discovery from UCI wireless/network/firewall, zone forwarding rules, AP isolation, per-device iptables exceptions, network creation/deletion (with MediaTek WiFi driver reload).
 
 ---
@@ -77,7 +77,7 @@ One facade per router subsystem. Each receives its tool dependencies via constru
 ## `services/` — Business Logic
 
 ### `services/vpn_service.py` — Top-level orchestrator facade
-Thin facade (~276 lines) that composes `ProfileService`, `DeviceService`, `IpsetOps`, `SmartProtocolManager`, and `profile_list_builder` into a unified interface. Owns tunnel control (`connect_profile`, `disconnect_profile`), smart protocol management, cross-cutting sync operations (`sync_adblock_to_router`, `sync_noint_to_router`, ipset reconciliation), and device delegation. All callers (routes, CLI, background threads) use `VPNService` as the single entry point. No Flask dependency.
+Thin facade (~276 lines) that composes `ProfileService`, `DeviceService`, `IpsetOps`, `SmartProtocolManager`, and `profile_list_builder` into a unified interface. Owns tunnel control (`connect_profile`, `disconnect_profile`), smart protocol management, cross-cutting sync operations (`sync_adblock_to_router` → publishes `GroupChanged`, handled by the dns_filtering module; `sync_noint_to_router`, ipset reconciliation), and device delegation. All callers (routes, CLI, background threads) use `VPNService` as the single entry point. No Flask dependency.
 
 ### `services/profile_service.py` — Profile CRUD and mutations
 `ProfileService` handles profile lifecycle: `create_profile`, `update_profile`, `delete_profile`, `change_type`, `switch_server`, `change_protocol`, `reorder_profiles`, `set_guest_profile`. Uses callbacks for cross-cutting concerns (`cancel_smart_fn`, `sync_noint_fn`, `sync_adblock_fn`) following the same pattern as `DeviceService.assign_device()`. Includes DRY helper methods: `_acquire_lock`, `_create_tunnel`, `_teardown_tunnel`, `_reassign_devices`, `_persist_tunnel_update`, `_sync_lan_state`.
@@ -87,9 +87,6 @@ Standalone `build_profile_list()` function that merges three data sources (route
 
 ### `services/backup_service.py` — Profile store backup/restore
 `backup_local_state_to_router()` pushes `profile_store.json` to the router wrapped in a `_meta` envelope (timestamp, fingerprint, format version). `check_and_auto_restore()` restores from the router backup on unlock if newer. Silent disaster recovery.
-
-### `services/adblock_service.py` — Blocklist download and merge
-`download_and_merge_blocklists()` downloads community blocklists, merges with custom domains, deduplicates, and returns hosts-format content with dual-stack entries (`0.0.0.0` for IPv4 and `::` for IPv6) for upload to the router. Content is injected into per-tunnel dnsmasq instances via `RouterAdblock.upload_blocklist()`.
 
 ### `services/device_service.py` — Device assignment, listing, and caching
 `DeviceService` handles device discovery (`build_devices_live`), assignment (`assign_device`), labeling (`set_device_label`), and TTL-based caching (`get_devices_cached`). Thread-safe cache with `threading.Lock`. Assignment logic branches by protocol: kernel WG/OVPN → `router.devices.set_device_vpn()`, proton-wg → `IpsetOps.ensure_and_add()` + local store, non-VPN → local store only.
