@@ -13,8 +13,8 @@ no-VPN groups) or `/tmp/dnsmasq.d.<iface>` (VPN tunnel). Router details:
 - `application/service.py` — settings, `update_now`, `daily_update`,
   `sync` (targets → router), blocked-domain search. Ports: router adapter,
   config.json `adblock` section, an HTTPS fetcher, and `FilterTargets`
-  (which dnsmasq serves each adblock group — a legacy bridge over the
-  profile store + route_policy until vpn_routing migrates).
+  (which dnsmasq serves each adblock group — `peers.AdblockTargets` over
+  the vpn_routing public API).
 - `module.py` — subscribes to `GroupChanged` (→ `sync`), runs the
   `dns-filtering-daily` job while unlocked.
 

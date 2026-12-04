@@ -16,7 +16,7 @@ from typing import Callable, Optional
 
 from modules.activity.adapters.inbound.http import create_blueprint
 from modules.activity.adapters.outbound.duckdb_repository import DuckDbActivityRepository
-from modules.activity.adapters.outbound.legacy_device_directory import LegacyDeviceDirectory
+from modules.activity.adapters.outbound.peer_directory import PeerDirectory
 from modules.activity.adapters.outbound.classifiers import RouterDataClassifier
 from modules.activity.adapters.outbound.dbip_geolocator import DbIpGeoLocator
 from modules.activity.adapters.outbound.router_log_source import RouterActivityLogSource
@@ -65,10 +65,12 @@ class ActivityModule:
 
     def __init__(self, data_dir: Path, start_jobs: bool = True,
                  devices_service: Callable[[], Optional[object]] = lambda: None,
-                 lan_service: Callable[[], Optional[object]] = lambda: None):
+                 lan_service: Callable[[], Optional[object]] = lambda: None,
+                 groups: Callable[[], list] = list):
         self._data_dir = Path(data_dir)
         self._devices_service = devices_service
         self._lan_service = lan_service
+        self._groups = groups
         self._start_jobs = start_jobs
         self._repo: Optional[DuckDbActivityRepository] = None
         self._sites = None
@@ -91,8 +93,7 @@ class ActivityModule:
                 self._sites = TldExtractSiteResolver()
             router = ctx.router
             source = RouterActivityLogSource(router, DnsmasqInstances(router, Uci(router)))
-            directory = LegacyDeviceDirectory(ctx.bridges["legacy_registry"],
-                                              self._devices, self._networks)
+            directory = PeerDirectory(self._devices, self._networks, self._groups)
             collector = CollectActivity(source, self._repo, directory, self._sites)
             s = ActivitySession(
                 collector=collector,

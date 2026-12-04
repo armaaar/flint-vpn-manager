@@ -15,8 +15,8 @@ device) that leave via WAN even for VPN groups. Router side:
   (mark 0x8000), `fvpn_byp_*` ipsets, table 1008 / prio 100, dnsmasq `ipset=`
   lines (needs dnsmasq-full), firewall include `/etc/fvpn/vpn_bypass.sh`.
   `config_store.py` — the `vpn_bypass` section of config.json via the locked
-  `ConfigStore`. `legacy_bridges.py` — config store + group→ipset lookup
-  (moves to vpn_routing's public API when it migrates).
+  `ConfigStore`. `peers.py` — `GroupIpsets`, group→ipset lookup over the
+  vpn_routing public API.
 - `module.py` — `VpnBypassModule`: reapplies on unlock, subscribes to
   `GroupDeleted` (drops the group from scoped exceptions; an exception left
   with no target is disabled).

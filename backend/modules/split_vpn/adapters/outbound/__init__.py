@@ -1,1 +1,1 @@
-"""Driven adapters: router, config store, runtime artifacts, legacy bridges."""
+"""Driven adapters: router, config store, runtime artifacts, secrets, peer modules."""

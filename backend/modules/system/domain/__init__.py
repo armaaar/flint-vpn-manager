@@ -1,0 +1,1 @@
+"""Pure session/settings rules."""

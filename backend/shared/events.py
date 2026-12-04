@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Optional, TypeVar
 
 log = logging.getLogger("flintvpn")
@@ -51,6 +51,12 @@ class DevicesChanged:
 @dataclass(frozen=True)
 class NetworksChanged:
     """A LAN network was created, deleted or re-addressed."""
+
+
+@dataclass(frozen=True)
+class SettingsChanged:
+    """General settings were saved; ``changes`` holds the updated keys."""
+    changes: dict = field(default_factory=dict)
 
 
 # ── Bus ──────────────────────────────────────────────────────────────────────

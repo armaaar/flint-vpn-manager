@@ -12,7 +12,6 @@ import threading
 from typing import Callable, Optional
 
 from modules.devices.adapters.inbound.http import create_blueprint
-from modules.devices.adapters.outbound.legacy_bridges import LegacyAssignments
 from modules.devices.adapters.outbound.peers import LanNetworks
 from modules.devices.adapters.outbound.router_devices import RouterDeviceInventory
 from modules.devices.application.service import DevicesService
@@ -22,7 +21,7 @@ from shared.module import UnlockContext
 
 
 def build_inventory(uci, iproute, service_ctl, ssh) -> RouterDeviceInventory:
-    """The router adapter from explicit tools (legacy ``RouterDevices``)."""
+    """The router adapter from explicit tools."""
     return RouterDeviceInventory(uci, iproute, service_ctl, ssh)
 
 
@@ -35,8 +34,10 @@ class DevicesModule:
     name = "devices"
 
     def __init__(self, lan_service: Callable[[], Optional[object]] = lambda: None,
+                 assignments: Callable[[], dict] = dict,
                  events: EventBus = default_bus):
         self._lan_service = lan_service
+        self._assignments = assignments
         self._events = events
         self._service: Optional[DevicesService] = None
         self._lock = threading.Lock()
@@ -57,7 +58,7 @@ class DevicesModule:
     def on_unlock(self, ctx: UnlockContext) -> None:
         svc = DevicesService(
             build_router_adapter(ctx.router),
-            LegacyAssignments(ctx.bridges["legacy_registry"]),
+            self._assignments,
             LanNetworks(self._lan_service),
         )
         with self._lock:

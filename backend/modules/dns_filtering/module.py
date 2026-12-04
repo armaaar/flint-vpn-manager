@@ -12,9 +12,12 @@ import logging
 import threading
 from typing import Optional
 
+import shared.persistence.secrets_manager as sm
+
 from modules.dns_filtering.adapters.inbound.http import create_blueprint
-from modules.dns_filtering.adapters.outbound import http_fetcher, legacy_bridges
+from modules.dns_filtering.adapters.outbound import http_fetcher
 from modules.dns_filtering.adapters.outbound.config_store import ConfigFilterStore
+from modules.dns_filtering.adapters.outbound.peers import AdblockTargets
 from modules.dns_filtering.adapters.outbound.router_adblock import RouterAdblock
 from modules.dns_filtering.application.service import DnsFilteringService
 from shared.events import EventBus, GroupChanged
@@ -35,7 +38,9 @@ def build_router_adapter(router) -> RouterAdblock:
 class DnsFilteringModule:
     name = "dns_filtering"
 
-    def __init__(self, events: EventBus = default_bus, start_jobs: bool = True):
+    def __init__(self, events: EventBus = default_bus, start_jobs: bool = True,
+                 vpn_routing: Optional[object] = None):
+        self._vpn_routing = vpn_routing
         self._service: Optional[DnsFilteringService] = None
         self._job: Optional[BackgroundJob] = None
         self._start_jobs = start_jobs
@@ -61,9 +66,9 @@ class DnsFilteringModule:
     def on_unlock(self, ctx: UnlockContext) -> None:
         svc = DnsFilteringService(
             build_router_adapter(ctx.router),
-            ConfigFilterStore(legacy_bridges.config_store),
+            ConfigFilterStore(sm.config_store),
             http_fetcher.fetch,
-            legacy_bridges.filter_targets(ctx.router),
+            AdblockTargets(self._vpn_routing),
         )
         with self._lock:
             self._service = svc

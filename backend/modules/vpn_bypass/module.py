@@ -11,9 +11,11 @@ import logging
 import threading
 from typing import Optional
 
+import shared.persistence.secrets_manager as sm
+
 from modules.vpn_bypass.adapters.inbound.http import create_blueprint
-from modules.vpn_bypass.adapters.outbound import legacy_bridges
 from modules.vpn_bypass.adapters.outbound.config_store import ConfigBypassStore
+from modules.vpn_bypass.adapters.outbound.peers import GroupIpsets
 from modules.vpn_bypass.adapters.outbound.router_vpn_bypass import RouterVpnBypass
 from modules.vpn_bypass.application.service import VpnBypassService
 from shared.events import EventBus, GroupDeleted
@@ -34,7 +36,8 @@ def build_router_adapter(router) -> RouterVpnBypass:
 class VpnBypassModule:
     name = "vpn_bypass"
 
-    def __init__(self, events: EventBus = default_bus):
+    def __init__(self, events: EventBus = default_bus, vpn_routing: Optional[object] = None):
+        self._vpn_routing = vpn_routing
         self._service: Optional[VpnBypassService] = None
         self._lock = threading.Lock()
         events.subscribe(GroupDeleted, self._on_group_deleted)
@@ -53,8 +56,8 @@ class VpnBypassModule:
     def on_unlock(self, ctx: UnlockContext) -> None:
         svc = VpnBypassService(
             build_router_adapter(ctx.router),
-            ConfigBypassStore(legacy_bridges.config_store),
-            legacy_bridges.group_ipsets(ctx.router),
+            ConfigBypassStore(sm.config_store),
+            GroupIpsets(self._vpn_routing),
         )
         with self._lock:
             self._service = svc

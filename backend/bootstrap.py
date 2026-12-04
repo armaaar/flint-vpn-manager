@@ -1,10 +1,9 @@
 """Composition root + Flask app factory.
 
-Everything is wired here, once: logging, the legacy blueprints, every
-bounded-context module (``backend/modules/*``: blueprint + unlock/lock hooks),
-the static frontend and the SOPS auto-unlock. ``app.py`` is just the entry
-point. As legacy areas migrate into modules (Phase 3 of the plan), their
-blueprints move from ``LEGACY_BLUEPRINTS`` into ``build_modules()``.
+Everything is wired here, once: logging, every bounded-context module
+(``backend/modules/*``: blueprint + unlock/lock hooks, peers wired to each
+other's public API), the static frontend and the SOPS auto-unlock.
+``app.py`` is just the entry point.
 """
 
 from __future__ import annotations
@@ -56,43 +55,51 @@ def configure_logging() -> None:
 
 # ── Modules ──────────────────────────────────────────────────────────────────
 
-def build_modules() -> list:
-    """Construct every bounded-context module. Order = unlock order."""
+class AppModules:
+    """Every module of the app; ``system`` drives the others' lifecycle."""
+
+    def __init__(self, modules: list, system):
+        self.modules = modules          # unlock order
+        self.system = system
+
+    def all(self) -> list:
+        return [self.system, *self.modules]
+
+    def module(self, name: str):
+        return next((m for m in self.all() if m.name == name), None)
+
+
+def build_modules(log_dir: Path = LOG_DIR, data_dir: Path = DATA_DIR) -> AppModules:
+    """Construct and wire every bounded-context module.
+
+    Peers reach each other's public API lazily (``lambda: x.service()``):
+    a peer may unlock later, and is None while locked. Devices unlocks
+    first (VPN routing's tracker reads its leases), then VPN routing — it
+    restores the profile store from the router's backup before the rest.
+    """
     from modules.activity.module import ActivityModule
     from modules.devices.module import DevicesModule
     from modules.dns_filtering.module import DnsFilteringModule
     from modules.lan_access.module import LanAccessModule
     from modules.split_vpn.module import SplitVpnModule
+    from modules.system.module import Modules, SystemModule
     from modules.vpn_bypass.module import VpnBypassModule
-    # Peers reach each other's public API lazily (a peer may unlock later).
-    devices = DevicesModule(lan_service=lambda: lan.service())
+    from modules.vpn_routing.module import VpnRoutingModule, build_router
+
+    vpn = VpnRoutingModule(devices_service=lambda: devices.service(),
+                           lan_service=lambda: lan.service())
+    devices = DevicesModule(lan_service=lambda: lan.service(),
+                            assignments=vpn.device_assignments)
     lan = LanAccessModule(devices_service=lambda: devices.service())
-    return [devices, lan, DnsFilteringModule(), VpnBypassModule(),
-            SplitVpnModule(),
-            ActivityModule(DATA_DIR, devices_service=lambda: devices.service(),
-                           lan_service=lambda: lan.service())]
-
-
-def legacy_blueprints() -> list:
-    """Blueprints of areas not yet migrated into modules."""
-    from routes.auth import auth_bp
-    from routes.logs import logs_bp
-    from modules.vpn_routing.module import blueprints as vpn_routing_blueprints
-    from routes.settings import settings_bp
-    from routes.stream import stream_bp
-    return [auth_bp, *vpn_routing_blueprints(), settings_bp, stream_bp,
-            logs_bp]
-
-
-def register_modules(app: Flask, registry) -> list:
-    modules = build_modules()
-    registry.modules = modules
-    for m in modules:
-        bp = m.blueprint()
-        if bp is not None:
-            app.register_blueprint(bp)
-        log.info(f"Module registered: {m.name}")
-    return modules
+    modules = [
+        devices, vpn, lan, DnsFilteringModule(vpn_routing=vpn),
+        VpnBypassModule(vpn_routing=vpn), SplitVpnModule(vpn_routing=vpn),
+        ActivityModule(data_dir, devices_service=lambda: devices.service(),
+                       lan_service=lambda: lan.service(), groups=vpn.groups),
+    ]
+    system = SystemModule(Modules(modules), build_router, log_dir,
+                          proton_logged_in=lambda: vpn.proton().is_logged_in)
+    return AppModules(modules, system)
 
 
 # ── App factory ──────────────────────────────────────────────────────────────
@@ -100,11 +107,11 @@ def register_modules(app: Flask, registry) -> list:
 def create_app() -> Flask:
     configure_logging()
     app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="")
-    for bp in legacy_blueprints():
-        app.register_blueprint(bp)
-
-    from service_registry import registry
-    register_modules(app, registry)
+    mods = build_modules()
+    for m in mods.all():
+        app.register_blueprint(m.blueprint())
+        log.info(f"Module registered: {m.name}")
+    app.extensions["fvpn"] = mods
 
     @app.route("/")
     def index():
@@ -114,14 +121,14 @@ def create_app() -> Flask:
     return app
 
 
-def start_sops_auto_unlock() -> None:
+def start_sops_auto_unlock(app: Flask) -> None:
     """Unlock in the background from the SOPS secrets file (if it holds a
     master password) — so a restart doesn't leave the app locked."""
-    from routes.auth import auto_unlock_from_sops
+    session = app.extensions["fvpn"].system.session()
 
     def run():
         try:
-            auto_unlock_from_sops()
+            session.auto_unlock()
         except Exception as e:  # never take the server down
             log.warning(f"SOPS auto-unlock error: {e}")
 

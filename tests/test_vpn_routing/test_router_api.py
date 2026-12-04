@@ -36,32 +36,6 @@ def mock_router():
 
 # ── Unit Tests: DHCP Leases ──────────────────────────────────────────────────
 
-class TestGetDhcpLeases:
-    def test_parses_leases(self, mock_router):
-        mock_router._exec_responses["cat /tmp/dhcp.leases"] = (
-            "1775453082 aa:bb:cc:00:00:01 192.168.8.163 * 01:aa:bb:cc:00:00:01\n"
-            "1775453152 aa:bb:cc:11:22:33 192.168.8.150 test-host 01:aa:bb:cc:11:22:33"
-        )
-        leases = mock_router.devices.get_dhcp_leases()
-        assert len(leases) == 2
-        assert leases[0]["mac"] == "aa:bb:cc:00:00:01"
-        assert leases[0]["ip"] == "192.168.8.163"
-        assert leases[0]["hostname"] == ""
-        assert leases[1]["hostname"] == "test-host"
-
-    def test_empty_leases(self, mock_router):
-        mock_router._exec_responses["cat /tmp/dhcp.leases"] = ""
-        leases = mock_router.devices.get_dhcp_leases()
-        assert leases == []
-
-    def test_mac_lowercased(self, mock_router):
-        mock_router._exec_responses["cat /tmp/dhcp.leases"] = (
-            "123 AA:BB:CC:DD:EE:FF 10.0.0.1 host 01:aa:bb:cc:dd:ee:ff"
-        )
-        leases = mock_router.devices.get_dhcp_leases()
-        assert leases[0]["mac"] == "aa:bb:cc:dd:ee:ff"
-
-
 # ── Unit Tests: Tunnel Health ─────────────────────────────────────────────────
 
 class TestGetTunnelHealth:

@@ -22,7 +22,7 @@ def tmp_store(tmp_path, monkeypatch):
 
 def _mock_router(leases=None, vpn_assignments=None):
     router = MagicMock()
-    router.devices.get_dhcp_leases.return_value = leases or []
+    router.leases = MagicMock(return_value=leases or [])
     router.devices.get_device_assignments.return_value = vpn_assignments or {}
     return router
 
@@ -39,7 +39,7 @@ class TestAutoAssignment:
         router = _mock_router(leases=[
             {"mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.8.10", "hostname": "x"},
         ])
-        tracker = DeviceTracker(router)
+        tracker = DeviceTracker(router, leases=router.leases)
         tracker.poll_once()
         data = ps.load()
         assert data["device_assignments"].get("aa:bb:cc:dd:ee:ff") == guest_id
@@ -49,7 +49,7 @@ class TestAutoAssignment:
         router = _mock_router(leases=[
             {"mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.8.10", "hostname": "x"},
         ])
-        tracker = DeviceTracker(router)
+        tracker = DeviceTracker(router, leases=router.leases)
         tracker.poll_once()
         data = ps.load()
         assert "aa:bb:cc:dd:ee:ff" not in data["device_assignments"]
@@ -63,7 +63,7 @@ class TestAutoAssignment:
         router = _mock_router(leases=[
             {"mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.8.10", "hostname": "x"},
         ])
-        tracker = DeviceTracker(router)
+        tracker = DeviceTracker(router, leases=router.leases)
         tracker.poll_once()
         data = ps.load()
         # Still in the original group, not moved to guest
@@ -76,7 +76,7 @@ class TestAutoAssignment:
             leases=[{"mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.8.10", "hostname": "x"}],
             vpn_assignments={"aa:bb:cc:dd:ee:ff": "fvpn_rule_9001"},
         )
-        tracker = DeviceTracker(router)
+        tracker = DeviceTracker(router, leases=router.leases)
         tracker.poll_once()
         data = ps.load()
         # Not auto-assigned to guest because it's already in a VPN rule
@@ -98,7 +98,7 @@ class TestStickyNone:
             {"mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.8.10", "hostname": "x"},
         ])
         # Fresh tracker (empty _known_macs, simulates post-restart state)
-        tracker = DeviceTracker(router)
+        tracker = DeviceTracker(router, leases=router.leases)
         tracker.poll_once()
 
         data = ps.load()
@@ -114,7 +114,7 @@ class TestStickyNone:
         router = _mock_router(leases=[
             {"mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.8.10", "hostname": "x"},
         ])
-        tracker = DeviceTracker(router)
+        tracker = DeviceTracker(router, leases=router.leases)
         for _ in range(3):
             tracker.poll_once()
 
@@ -138,7 +138,7 @@ class TestStickyNone:
         router = _mock_router(leases=[
             {"mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.8.10", "hostname": "x"},
         ])
-        tracker = DeviceTracker(router)
+        tracker = DeviceTracker(router, leases=router.leases)
         tracker.poll_once()
         data = ps.load()
         assert data["device_assignments"]["aa:bb:cc:dd:ee:ff"] == guest_id

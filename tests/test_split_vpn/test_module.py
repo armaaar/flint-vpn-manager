@@ -48,10 +48,9 @@ def test_assign_route_publishes_assignment_changed(monkeypatch):
     seen = []
     monkeypatch.setattr(devices.bus, "publish", seen.append)
     app = Flask(__name__)
-    app.register_blueprint(devices.devices_bp)
-    with patch("routes._helpers._registry", MagicMock(session_unlocked=True)), \
-            patch("modules.vpn_routing.adapters.inbound.http_assignments.get_service") as gs:
-        r = app.test_client().put("/api/devices/aa:bb:cc:dd:ee:01/profile", json={"profile_id": "g1"})
+    svc = MagicMock()
+    app.register_blueprint(devices.create_blueprint(lambda: svc))
+    r = app.test_client().put("/api/devices/aa:bb:cc:dd:ee:01/profile", json={"profile_id": "g1"})
     assert r.status_code == 200, r.json
-    gs.return_value.assign_device.assert_called_once()
+    svc.assign_device.assert_called_once()
     assert seen == [AssignmentChanged("aa:bb:cc:dd:ee:01", "g1")]

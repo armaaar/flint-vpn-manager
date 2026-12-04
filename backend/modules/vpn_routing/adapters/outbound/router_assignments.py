@@ -2,8 +2,7 @@
 ``from_mac``, proton-wg ipsets, GL dns_mark lists).
 
 Discovery, static leases and labels live in the devices module
-(``modules/devices``); the few legacy readers of leases/ARP/gl-clients are
-delegated to its router adapter.
+(``modules/devices``).
 """
 
 from shared.router.coordination.uci_lock import uci_atomic
@@ -19,21 +18,6 @@ class RouterDevices:
         self._service_ctl = service_ctl
         self._policy = policy
         self._ssh = ssh
-
-    # ── Discovery (delegated to the devices module) ──────────────────────
-
-    def _inventory(self):
-        from modules.devices.module import build_inventory
-        return build_inventory(self._uci, self._iproute, self._service_ctl, self._ssh)
-
-    def get_dhcp_leases(self) -> list[dict]:
-        return self._inventory().get_dhcp_leases()
-
-    def get_arp_entries(self) -> list[dict]:
-        return self._inventory().get_arp_entries()
-
-    def get_client_details(self) -> dict:
-        return self._inventory().get_client_details()
 
     # ── Device Assignments ───────────────────────────────────────────────
 

@@ -12,11 +12,13 @@ import logging
 import threading
 from typing import Callable, Optional
 
+import shared.persistence.secrets_manager as sm
+
 from modules.lan_access.adapters.inbound.http import create_blueprint
-from modules.lan_access.adapters.outbound import legacy_bridges
 from modules.lan_access.adapters.outbound.config_store import ConfigLanStore
 from modules.lan_access.adapters.outbound.peers import ModuleDevices
 from modules.lan_access.adapters.outbound.router_lan_access import RouterLanAccess
+from modules.lan_access.adapters.outbound.router_mdns import RouterMdns
 from modules.lan_access.application.service import LanAccessService
 from shared.events import EventBus, NetworksChanged
 from shared.events import bus as default_bus
@@ -26,8 +28,7 @@ log = logging.getLogger("flintvpn")
 
 
 def build_router_adapter(router) -> RouterLanAccess:
-    """The router adapter over a ``RouterAPI`` hub's tools. Also what
-    ``RouterAPI.lan_access`` returns for legacy readers of ``get_networks()``."""
+    """The router adapter over a ``RouterAPI`` hub's tools."""
     return RouterLanAccess(router.uci, router.iptables, router.service_ctl, router,
                            ip6tables=router.ip6tables)
 
@@ -55,10 +56,10 @@ class LanAccessModule:
 
     def on_unlock(self, ctx: UnlockContext) -> None:
         svc = LanAccessService(
-            ctx.router.lan_access,
-            ConfigLanStore(legacy_bridges.config_store),
+            build_router_adapter(ctx.router),
+            ConfigLanStore(sm.config_store),
             ModuleDevices(self._devices_service),
-            legacy_bridges.mdns(ctx.router),
+            RouterMdns(ctx.router.uci, ctx.router.service_ctl, ctx.router),
             on_networks_changed=lambda: self._events.publish(NetworksChanged()),
         )
         with self._lock:

@@ -46,16 +46,33 @@ def test_vpn_service_sync_publishes_group_changed(monkeypatch):
     assert seen == [GroupChanged()]
 
 
-def test_filter_targets_bridge(monkeypatch):
-    from modules.dns_filtering.adapters.outbound import legacy_bridges
+def test_adblock_targets_from_vpn_routing():
+    from modules.dns_filtering.adapters.outbound.peers import AdblockTargets
+    vpn = MagicMock()
+    vpn.groups_by_id.return_value = {
+        "a": {"adblock": True}, "b": {"adblock": True}, "c": {"adblock": True},
+        "e": {"adblock": False},
+    }
+    vpn.dnsmasq_ifaces.return_value = {"a": "wgclient1", "b": "protonwg0", "c": "main", "e": "wgclient2"}
+    assert AdblockTargets(vpn)() == {"wgclient1", "protonwg0", "main"}
+    assert AdblockTargets(None)() == set()
+    vpn.groups_by_id.return_value = {}
+    assert AdblockTargets(vpn)() == set()
+
+
+def test_vpn_routing_dnsmasq_ifaces(monkeypatch):
+    """The group → dnsmasq instance map behind ``dnsmasq_ifaces()``."""
+    from modules.vpn_routing.module import VpnRoutingModule
     import shared.persistence.profile_store as ps
     monkeypatch.setattr(ps, "load", lambda: {"profiles": [
         {"id": "a", "adblock": True, "type": "vpn", "router_info": {"vpn_protocol": "wireguard", "rule_name": "fvpn_rule_1"}},
         {"id": "b", "adblock": True, "type": "vpn", "router_info": {"vpn_protocol": "wireguard-tcp", "tunnel_name": "protonwg0"}},
         {"id": "c", "adblock": True, "type": "no_vpn"},
         {"id": "d", "adblock": True, "type": "no_internet"},
-        {"id": "e", "adblock": False, "type": "vpn", "router_info": {"rule_name": "fvpn_rule_2"}},
     ]})
-    router = MagicMock()
-    router.uci.show.return_value = {"fvpn_rule_1": {"via": "wgclient1"}, "fvpn_rule_2": {"via": "wgclient2"}}
-    assert legacy_bridges.filter_targets(router)() == {"wgclient1", "protonwg0", "main"}
+    m = VpnRoutingModule(events=EventBus(), start_jobs=False)
+    assert m.dnsmasq_ifaces() == {}           # locked
+    m._service = MagicMock()
+    m._service.router.uci.show.return_value = {"fvpn_rule_1": {"via": "wgclient1"}}
+    ifaces = m.dnsmasq_ifaces()
+    assert ifaces["a"] == "wgclient1" and ifaces["b"] == "protonwg0" and ifaces["c"] == "main"

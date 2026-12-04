@@ -4,7 +4,7 @@ import threading
 import time
 from unittest.mock import MagicMock
 
-from service_registry import ServiceRegistry
+from modules.system.module import Modules
 from shared.jobs import BackgroundJob
 from shared.module import UnlockContext
 
@@ -49,16 +49,15 @@ def test_trigger_runs_now():
     assert len(hits) >= 2
 
 
-def test_registry_runs_hooks_and_isolates_failures():
-    reg = ServiceRegistry()
+def test_module_lifecycle_runs_hooks_and_isolates_failures():
     bad, good = MagicMock(name="bad"), MagicMock(name="good")
     bad.on_unlock.side_effect = RuntimeError("boom")
     bad.on_lock.side_effect = RuntimeError("boom")
-    reg.modules = [bad, good]
-    ctx = UnlockContext(router=MagicMock())
-    reg.unlock_modules(ctx)
-    good.on_unlock.assert_called_once_with(ctx)
-    reg.lock_modules()
+    mods = Modules([bad, good])
+    router = MagicMock()
+    mods.unlock(router, {"k": "v"})
+    good.on_unlock.assert_called_once_with(UnlockContext(router=router, secrets={"k": "v"}))
+    mods.lock()
     good.on_lock.assert_called_once()
 
 

@@ -1,7 +1,7 @@
 """Flask blueprint: ``/api/devices`` — list, label, reserved IP.
 
 The group-assignment endpoint (``PUT /api/devices/<mac>/profile``) belongs to
-VPN routing and stays in the legacy routes until that area migrates.
+VPN routing (``modules/vpn_routing/adapters/inbound/http_assignments.py``).
 ``service()`` returns the unlocked session's ``DevicesService`` or None
 (locked → 401).
 """

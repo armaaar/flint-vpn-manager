@@ -12,7 +12,7 @@ def test_module_lifecycle(tmp_path):
     assert m.blueprint().name == "activity"
     assert m._session is None
 
-    ctx = UnlockContext(router=MagicMock(), bridges={"legacy_registry": MagicMock()})
+    ctx = UnlockContext(router=MagicMock())
     m.on_unlock(ctx)
     assert m._session is not None
     assert (tmp_path / "activity.duckdb").exists()

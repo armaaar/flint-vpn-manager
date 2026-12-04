@@ -54,27 +54,3 @@ def test_decrypt_failure():
     with patch.object(subprocess, "run", return_value=bad):
         with pytest.raises(sops.SopsError, match="data key"):
             sops.load()
-
-
-class TestAutoUnlock:
-    def test_unlocks_with_sops_master_password(self):
-        import routes.auth as auth
-        with patch.object(auth.sm, "is_setup", return_value=True), \
-             patch.object(auth._registry, "session_unlocked", False), \
-             patch.object(sops, "get", return_value="mp"), \
-             patch.object(auth, "perform_unlock") as unlock:
-            assert auth.auto_unlock_from_sops() is True
-        unlock.assert_called_once_with("mp")
-
-    def test_skips_without_password_or_on_error(self):
-        import routes.auth as auth
-        with patch.object(auth.sm, "is_setup", return_value=True), \
-             patch.object(auth._registry, "session_unlocked", False), \
-             patch.object(auth, "perform_unlock") as unlock:
-            with patch.object(sops, "get", return_value=None):
-                assert auth.auto_unlock_from_sops() is False
-            with patch.object(sops, "get", side_effect=sops.SopsError("no file")):
-                assert auth.auto_unlock_from_sops() is False
-            with patch.object(sops, "get", return_value="wrong"):
-                unlock.side_effect = ValueError("Wrong master password")
-                assert auth.auto_unlock_from_sops() is False

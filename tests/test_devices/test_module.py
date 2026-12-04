@@ -3,7 +3,6 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from modules.devices.adapters.outbound.legacy_bridges import LegacyAssignments
 from modules.devices.adapters.outbound.peers import LanNetworks
 from modules.devices.module import DevicesModule, build_router_adapter
 from shared.events import AssignmentChanged, EventBus, GroupDeleted
@@ -11,7 +10,7 @@ from shared.module import UnlockContext
 
 
 def _unlock(m):
-    m.on_unlock(UnlockContext(router=MagicMock(), bridges={"legacy_registry": MagicMock()}))
+    m.on_unlock(UnlockContext(router=MagicMock()))
 
 
 def test_unlock_lock():
@@ -48,17 +47,17 @@ def test_lan_networks_peer():
     assert LanNetworks(lambda: None)() == []
 
 
-def test_legacy_assignments_bridge():
-    reg = MagicMock()
-    reg.get_service.return_value._resolve_device_assignments.return_value = {"m": "g"}
-    with patch("shared.persistence.profile_store.load", return_value={"profiles": []}):
-        assert LegacyAssignments(reg)() == {"m": "g"}
+def test_assignments_come_from_vpn_routing():
+    m = DevicesModule(events=EventBus(), assignments=lambda: {"aa:bb:cc:dd:ee:01": "g1"})
+    _unlock(m)
+    assert m.service()._assignments() == {"aa:bb:cc:dd:ee:01": "g1"}
 
 
-def test_bootstrap_wires_peers():
+def test_bootstrap_wires_peers(tmp_path):
     import bootstrap
-    mods = {m.name: m for m in bootstrap.build_modules()}
-    names = [m.name for m in bootstrap.build_modules()]
-    assert names.index("devices") < names.index("lan_access")
-    devices, lan = mods["devices"], mods["lan_access"]
+    app_modules = bootstrap.build_modules(log_dir=tmp_path, data_dir=tmp_path)
+    names = [m.name for m in app_modules.modules]
+    assert names[:3] == ["devices", "vpn_routing", "lan_access"]
+    devices, lan = app_modules.module("devices"), app_modules.module("lan_access")
     assert devices._lan_service() is None and lan._devices_service() is None
+    assert app_modules.module("system") is app_modules.system

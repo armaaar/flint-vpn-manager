@@ -1,6 +1,6 @@
-"""Group routing lookups (legacy; become part of the vpn_routing / devices
-modules' public APIs when they migrate). Used by VPN bypass, split VPN and
-DNS filtering through their legacy bridges:
+"""Group routing lookups behind ``VpnRoutingModule``'s public API
+(``group_ipsets()``, ``dnsmasq_ifaces()``, ``groups()``), which VPN bypass,
+split VPN and DNS filtering reach through their ``peers`` adapters:
 
 - ``build_group_ipset_map``: group → MAC ipset
 - ``build_dnsmasq_iface_map``: group → dnsmasq instance serving its devices

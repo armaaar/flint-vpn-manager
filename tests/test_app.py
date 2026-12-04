@@ -42,45 +42,72 @@ def tmp_data(tmp_path):
     sm.CONFIG_FILE = orig_sm_config
 
 
+class AppHarness:
+    """The real app's modules with a mocked router and Proton client."""
+
+    def __init__(self, mods):
+        self.mods = mods
+        self.session = mods.system.session()
+        self.vpn = mods.module("vpn_routing")
+        self.router = MagicMock()
+        self.router.read_file.return_value = ""  # safe default for auto-restore
+        self.router.get_router_fingerprint.return_value = ""  # safe default for backup
+        self.router.exec.return_value = ""  # safe default for mkdir -p
+
+    def module(self, name):
+        return self.mods.module(name)
+
+    @property
+    def proton(self):
+        return self.vpn.proton()
+
+    @proton.setter
+    def proton(self, value):
+        self.vpn._proton = value
+
+    @property
+    def session_unlocked(self):
+        return self.session.unlocked
+
+
 @pytest.fixture
 def client(tmp_data):
-    """Flask test client with mocked router/proton APIs."""
+    """Flask test client: the real app, router + Proton mocked, jobs off."""
     import app as flask_app
-    from service_registry import registry
 
     flask_app.app.config["TESTING"] = True
-    registry.session_unlocked = False
-    registry.router = MagicMock()
-    registry.router.read_file.return_value = ""  # safe default for auto-restore
-    registry.router.get_router_fingerprint.return_value = ""  # safe default for backup
-    registry.router.exec.return_value = ""  # safe default for mkdir -p
-    registry.proton = MagicMock()
-    registry.service = None
-
-    # Expose registry fields as app_mod attributes for backward-compatible
-    # test access (e.g., app_mod._reg.router, app_mod._reg.session_unlocked).
-    flask_app._reg = registry
+    h = AppHarness(flask_app.app.extensions["fvpn"])
+    if h.session.unlocked:
+        h.session.lock()
+    h.session._router = None
+    h.session._router_factory = lambda **kw: h.router
+    h.proton = MagicMock()
+    h.vpn._start_jobs = False
+    flask_app._reg = h
 
     with flask_app.app.test_client() as c:
         yield c, flask_app
+    if h.session.unlocked:
+        h.session.lock()
 
 
 @pytest.fixture
 def unlocked_client(client):
-    """Test client with session pre-unlocked."""
+    """Session unlocked with only VPN routing + devices running."""
     from modules.vpn_routing.application.vpn_service import VPNService
-    c, app_mod = client
-    reg = app_mod._reg
-    # Setup secrets first
-    sm.setup("user", "pass", "rpass", "master")
-    reg.session_unlocked = True
-    # Create the service wrapping the same mock objects the tests configure
-    reg.service = VPNService(reg.router, reg.proton)
     from shared.module import UnlockContext
-    reg.module("devices").on_unlock(UnlockContext(router=reg.router,
-                                                  bridges={"legacy_registry": reg}))
+    c, app_mod = client
+    h = app_mod._reg
+    sm.setup("user", "pass", "rpass", "master")
+    h.session.unlocked = True
+    h.session._secrets = {}
+    h.session._router = h.router
+    h.vpn._service = VPNService(h.router, h.proton)
+    h.module("devices").on_unlock(UnlockContext(router=h.router))
     yield c, app_mod
-    reg.module("devices").on_lock()
+    h.vpn._service = None
+    h.module("devices").on_lock()
+    h.session.unlocked = False
 
 
 def _stub_device_reads(app_mod, leases=(), details=None):
@@ -138,9 +165,7 @@ class TestUnlockEndpoint:
     def test_unlock_success(self, client):
         c, app_mod = client
         sm.setup("u", "p", "r", "master")
-        # Mock start_tracker to avoid actual router connection
-        with patch("routes.auth.start_tracker"):
-            resp = c.post("/api/unlock", json={"master_password": "master"})
+        resp = c.post("/api/unlock", json={"master_password": "master"})
         assert resp.json["success"] is True
 
     def test_unlock_wrong_password(self, client):
@@ -1041,8 +1066,8 @@ class TestSettingsEndpoints:
         assert "router_ip" in resp.json
 
     def test_update_settings(self, unlocked_client):
-        c, _ = unlocked_client
-        with patch("routes.auth.restart_session_for_new_router") as restart:
+        c, app_mod = unlocked_client
+        with patch.object(app_mod._reg.session, "restart_for_new_router") as restart:
             resp = c.put("/api/settings", json={"router_ip": "10.0.0.1"})
         assert resp.json["router_ip"] == "10.0.0.1"
         restart.assert_called_once()

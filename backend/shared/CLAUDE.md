@@ -1,8 +1,7 @@
 # backend/shared — the shared kernel
 
 Technical plumbing every module may use. **No business rules here**, and
-`shared` must never import `modules` or a legacy package (`services`,
-`router`, `vpn`, `routes`, `background`, `persistence`, `proton_vpn`) —
+`shared` must never import `modules` —
 enforced by `.importlinter` (`tests/architecture`).
 
 | Path | What |

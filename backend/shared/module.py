@@ -23,15 +23,13 @@ from typing import Any, Optional, Protocol, runtime_checkable
 class UnlockContext:
     """What a module receives when the session unlocks.
 
-    ``router`` is the live SSH transport + tool hub (``RouterSsh`` subclass).
-    ``bridges`` carries temporary adapters into not-yet-migrated legacy code
-    (e.g. ``{"legacy_registry": registry}``); each one disappears when the
-    code it bridges to becomes a module with a public API.
+    ``router`` is the live router hub (``shared.router.hub.RouterHub``;
+    VPN routing's ``RouterAPI`` subclass at runtime). ``secrets`` are the
+    decrypted session secrets.
     """
 
     router: Any
     secrets: dict = field(default_factory=dict)
-    bridges: dict = field(default_factory=dict)
 
 
 @runtime_checkable

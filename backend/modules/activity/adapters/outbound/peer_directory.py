@@ -1,10 +1,8 @@
-"""DeviceDirectory over the peer modules + one TEMPORARY legacy bridge.
+"""DeviceDirectory over the peer modules' public APIs.
 
 Devices come from the devices module (``list_devices``), LAN networks from
-the lan_access module (``get_networks``) — both passed in as callables by
-the composition root. Groups still come from the legacy
-``VPNService.build_profile_list``; replace that with the ``vpn_routing``
-module API when it migrates, then rename this adapter.
+lan_access (``get_networks``), groups from vpn_routing (``groups``) — all
+passed in as callables by the composition root.
 """
 
 from __future__ import annotations
@@ -35,19 +33,17 @@ def egress_for(profile: dict) -> Optional[str]:
     return None
 
 
-class LegacyDeviceDirectory:
-    def __init__(self, registry, devices: Callable[[], list[dict]],
+class PeerDirectory:
+    def __init__(self, devices: Callable[[], list[dict]],
                  networks: Callable[[], list[dict]],
+                 groups: Callable[[], list[dict]],
                  clock: Callable[[], float] = time.monotonic):
-        self._registry = registry
+        self._list_groups = groups
         self._list_devices = devices
         self._list_networks = networks
         self._clock = clock
         self._lock = threading.Lock()
         self._slow: dict[str, tuple[float, object]] = {}
-
-    def _service(self):
-        return self._registry.get_service()
 
     def _cached(self, key: str, build):
         with self._lock:
@@ -84,7 +80,7 @@ class LegacyDeviceDirectory:
             return [
                 GroupInfo(id=p["id"], name=p.get("name") or p["id"], type=p.get("type", ""),
                           egress=egress_for(p), color=p.get("color"), icon=p.get("icon"))
-                for p in self._service().build_profile_list() if p.get("id")
+                for p in self._list_groups() if p.get("id")
             ]
         return self._cached("groups", build)
 

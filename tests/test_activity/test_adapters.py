@@ -8,8 +8,8 @@ import pytest
 from flask import Flask
 
 from modules.activity.adapters.inbound.http import create_blueprint, parse_range
-from modules.activity.adapters.outbound.legacy_device_directory import (
-    LegacyDeviceDirectory, egress_for,
+from modules.activity.adapters.outbound.peer_directory import (
+    PeerDirectory, egress_for,
 )
 from modules.activity.adapters.outbound.router_log_source import (
     SCRIPT_PATH, SPOOL, RouterActivityLogSource, _script,
@@ -141,15 +141,14 @@ class TestSiteResolver:
         assert r.site_of("") is None
 
 
-class TestLegacyDirectory:
+class TestPeerDirectory:
     def _registry(self):
         reg = MagicMock()
-        svc = reg.get_service.return_value
         reg.devices.return_value = [
             {"mac": "AA:BB:CC:DD:EE:01", "profile_id": "g1", "display_name": "Example-PC"},
             {"mac": "aa:bb:cc:dd:ee:02", "profile_id": None, "display_name": "aa:bb:cc:dd:ee:02"},
         ]
-        svc.build_profile_list.return_value = [
+        reg.groups.return_value = [
             {"id": "g1", "type": "vpn", "name": "Work", "router_info": {"tunnel_name": "wgclient1"}},
             {"id": "g2", "type": "no_internet", "name": "Kids"},
         ]
@@ -160,7 +159,7 @@ class TestLegacyDirectory:
 
     def test_maps_devices_groups_networks(self):
         reg = self._registry()
-        d = LegacyDeviceDirectory(reg, reg.devices, reg.networks)
+        d = PeerDirectory(reg.devices, reg.networks, reg.groups)
         assert d.current_groups() == {"aa:bb:cc:dd:ee:01": "g1", "aa:bb:cc:dd:ee:02": None}
         assert d.names() == {"aa:bb:cc:dd:ee:01": "Example-PC"}
         g = {x.id: x for x in d.groups()}
@@ -170,9 +169,9 @@ class TestLegacyDirectory:
 
     def test_slow_lookups_are_cached(self):
         reg = self._registry()
-        d = LegacyDeviceDirectory(reg, reg.devices, reg.networks)
+        d = PeerDirectory(reg.devices, reg.networks, reg.groups)
         d.groups(); d.groups()
-        assert reg.get_service.return_value.build_profile_list.call_count == 1
+        assert reg.groups.call_count == 1
 
     def test_egress_for_no_vpn(self):
         assert egress_for({"type": "no_vpn"}) == "wan"

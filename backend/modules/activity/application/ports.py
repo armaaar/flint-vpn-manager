@@ -37,7 +37,7 @@ class ActivityLogSource(Protocol):
     def ack(self, chunk_id: ChunkId) -> None: ...
 
 
-# ── Other modules / legacy (devices, groups, LAN networks) ──────────────
+# ── Other modules (devices, groups, LAN networks) ──────────────
 
 
 @dataclass(frozen=True)

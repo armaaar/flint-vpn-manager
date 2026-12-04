@@ -12,11 +12,15 @@ import logging
 import threading
 from typing import Optional
 
+import shared.persistence.secrets_manager as sm
+
 from modules.split_vpn.adapters.inbound.http import create_blueprint
-from modules.split_vpn.adapters.outbound import dns_resolver, legacy_bridges
+from modules.split_vpn.adapters.outbound import dns_resolver
 from modules.split_vpn.adapters.outbound.config_store import ConfigVpnStore
+from modules.split_vpn.adapters.outbound.peers import VpnRoutingGroups
 from modules.split_vpn.adapters.outbound.router_split_vpn import RouterSplitVpn
 from modules.split_vpn.adapters.outbound.runtime_artifacts import LocalRuntimeArtifacts
+from modules.split_vpn.adapters.outbound.secrets import SecretsVault, sops_credentials
 from modules.split_vpn.application.service import SplitVpnService
 from shared.events import AssignmentChanged, EventBus, GroupDeleted
 from shared.events import bus as default_bus
@@ -36,7 +40,9 @@ def build_router_adapter(router) -> RouterSplitVpn:
 class SplitVpnModule:
     name = "split_vpn"
 
-    def __init__(self, events: EventBus = default_bus, start_jobs: bool = True):
+    def __init__(self, events: EventBus = default_bus, start_jobs: bool = True,
+                 vpn_routing: Optional[object] = None):
+        self._vpn_routing = vpn_routing
         self._service: Optional[SplitVpnService] = None
         self._job: Optional[BackgroundJob] = None
         self._start_jobs = start_jobs
@@ -57,10 +63,10 @@ class SplitVpnModule:
     def on_unlock(self, ctx: UnlockContext) -> None:
         svc = SplitVpnService(
             build_router_adapter(ctx.router),
-            ConfigVpnStore(legacy_bridges.config_store),
-            legacy_bridges.SecretsVault(),
-            legacy_bridges.sops_credentials,
-            legacy_bridges.LegacyGroupDirectory(ctx.router),
+            ConfigVpnStore(sm.config_store),
+            SecretsVault(),
+            sops_credentials,
+            VpnRoutingGroups(self._vpn_routing),
             LocalRuntimeArtifacts(),
             dns_resolver.resolve,
         )

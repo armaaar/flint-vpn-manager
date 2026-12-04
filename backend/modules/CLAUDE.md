@@ -33,9 +33,9 @@ modules/<name>/
   (it talks to the REST API, never to services).
 - Ports only at real boundaries: router, storage, external services, the
   clock, other modules. No interface for its own sake.
-- **Temporary bridges** into not-yet-migrated legacy code (`services`,
-  `persistence`, …) live in `adapters/outbound/legacy_*.py`, are named as
-  such, and are deleted when that code becomes a module.
+- React to other modules through `shared/events.py` (`GroupDeleted`,
+  `AssignmentChanged`, `SettingsChanged`, …) instead of calling them from a
+  route.
 
 ## Adding a module
 
@@ -54,12 +54,13 @@ modules/<name>/
 
 ## Modules
 
-| Module | Status |
+| Module | What |
 |---|---|
-| `activity` | new — per-device DNS / connection / usage history (DuckDB) |
-| `vpn_bypass` | migrated — bypass exceptions + presets; reacts to `GroupDeleted` |
-| `lan_access` | migrated — networks, zone rules, isolation, IPv6, device exceptions; publishes `NetworksChanged`; `RouterAPI.lan_access` returns its adapter for legacy readers |
-| `dns_filtering` | migrated — blocklist settings/download/upload, daily refresh job, re-targets dnsmasq on `GroupChanged` |
-| `split_vpn` | migrated — CRUD, credentials, connect, routing, auto-connect/presence monitor job; reacts to `GroupDeleted`, `AssignmentChanged` |
-| `devices` | migrated — live device list (5s cache), labels, reserved IPs, raw discovery reads for peers; invalidates on `AssignmentChanged`/`GroupDeleted` |
-| `vpn_routing` | migrated — groups, tunnels, assignment, server selection, profile store backup; exposes `group_directory` lookups + the `RouterAPI` hub; its HTTP routes still use `routes._helpers` until the session area moves |
+| `system` | app shell — setup, unlock/lock (drives every other module), router change, settings (publishes `SettingsChanged`), credentials, logs |
+| `devices` | live device list (5s cache), labels, reserved IPs, leases; invalidates on `AssignmentChanged`/`GroupDeleted` |
+| `vpn_routing` | groups, tunnels (WG/OVPN/proton-wg), device assignment, server selection, smart protocol, profile-store backup, SSE stream; owns the `RouterAPI` hub; public lookups `groups()`, `group_ipsets()`, `dnsmasq_ifaces()`, `device_assignments()` |
+| `lan_access` | networks, zone rules, isolation, IPv6, device exceptions, mDNS; publishes `NetworksChanged` |
+| `dns_filtering` | blocklist settings/download/upload, daily refresh job, re-targets dnsmasq on `GroupChanged` |
+| `vpn_bypass` | bypass exceptions + presets; reacts to `GroupDeleted` |
+| `split_vpn` | work VPNs in a netns: CRUD, credentials, connect, routing, presence monitor; reacts to `GroupDeleted`, `AssignmentChanged` |
+| `activity` | per-device DNS / connection / usage history (DuckDB) |

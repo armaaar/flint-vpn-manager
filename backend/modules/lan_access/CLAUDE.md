@@ -14,11 +14,11 @@ details: `docs/internals/router-features-translation.md` (LAN sections) and
 - `application/service.py` — use cases over the ports in `ports.py`:
   `LanRouter` (the router adapter), `LanStore` (config.json `lan_access`:
   `exceptions`, `rules` intent), `DeviceSource` (the devices module's
-  service, `adapters/outbound/peers.py`), `MdnsReflector` (legacy bridge to
-  the router hub's `firewall` facade until mDNS moves here).
+  service, `adapters/outbound/peers.py`), `MdnsReflector`
+  (`adapters/outbound/router_mdns.py`: avahi reflector over the app's
+  networks).
 - `adapters/outbound/router_lan_access.py` — UCI/iptables/ip-rule work.
-  `RouterAPI.lan_access` returns this adapter (via `build_router_adapter`)
-  so legacy code can still read `get_networks()`.
+  Other modules read networks only through `LanAccessModule.service()`.
 
 ## Rules
 

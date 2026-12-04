@@ -210,6 +210,10 @@ class VPNService:
     def _resolve_device_assignments(self, store_data: dict) -> dict:
         return self._devices.resolve_assignments(store_data)
 
+    def device_assignments(self) -> dict:
+        """{mac: group_id} for every assigned device (router + local store)."""
+        return self._devices.resolve_assignments(ps.load())
+
     def assign_device(self, mac, profile_id):
         self._devices.assign_device(
             mac, profile_id,

@@ -2,12 +2,11 @@
 # enforced by tests/architecture/test_import_contracts.py.
 # See docs/adr/0001-modular-monolith-hexagonal.md and backend/modules/CLAUDE.md.
 [importlinter]
-# Single-file modules (app.py, consts.py, service_registry.py) can't be
-# root packages; app.py/service_registry.py are replaced by bootstrap.py.
+# Single-file modules (app.py, bootstrap.py, consts.py) can't be root
+# packages; bootstrap.py is the composition root and may import anything.
 root_packages =
     shared
     modules
-    routes
     mcp_server
 include_external_packages = False
 
@@ -18,20 +17,20 @@ source_modules =
     shared
 forbidden_modules =
     modules
-    routes
     mcp_server
 
 [importlinter:contract:module-public-api]
-name = outside code reaches a module only through its module.py
-type = forbidden
-# Going through module.py (which wires its own adapters) is the point.
-allow_indirect_imports = True
-source_modules =
-    routes
-forbidden_modules =
-    modules.*.domain
-    modules.*.application
-    modules.*.adapters
+name = modules never import each other (peers are wired as callables in bootstrap.py)
+type = independence
+modules =
+    modules.activity
+    modules.devices
+    modules.dns_filtering
+    modules.lan_access
+    modules.split_vpn
+    modules.system
+    modules.vpn_bypass
+    modules.vpn_routing
 
 [importlinter:contract:mcp-tools-only]
 name = the MCP process only imports modules' MCP tool adapters
@@ -58,6 +57,7 @@ containers =
     modules.dns_filtering
     modules.lan_access
     modules.split_vpn
+    modules.system
     modules.vpn_bypass
     modules.vpn_routing
 
@@ -70,4 +70,3 @@ forbidden_modules =
     shared.router
     shared.jobs
     shared.persistence
-    routes

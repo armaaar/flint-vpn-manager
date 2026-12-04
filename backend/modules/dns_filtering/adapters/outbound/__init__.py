@@ -1,1 +1,1 @@
-"""Driven adapters: router, config store, HTTP download, legacy bridges."""
+"""Driven adapters: router, config store, HTTP download, peer modules."""

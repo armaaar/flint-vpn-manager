@@ -3,8 +3,7 @@
 ``shared.router.hub.RouterHub`` provides the SSH transport and the generic
 tools (uci, ipset_tool, iptables, ip6tables, iproute, service_ctl); this
 subclass adds VPN routing's facades (policy, tunnel, firewall, devices,
-wireguard, openvpn, proton_wg) and two accessors other modules' adapters
-(``lan_access``) for legacy readers.
+wireguard, openvpn, proton_wg).
 """
 
 from shared.router.hub import RouterHub
@@ -50,13 +49,6 @@ class RouterAPI(RouterHub):
                 self.policy, self,
             )
         return self._devices_facade
-
-    @property
-    def lan_access(self):
-        if not hasattr(self, "_lan_access_facade"):
-            from modules.lan_access.module import build_router_adapter
-            self._lan_access_facade = build_router_adapter(self)
-        return self._lan_access_facade
 
     @property
     def ipset_ops(self):

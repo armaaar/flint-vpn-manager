@@ -17,16 +17,12 @@ import os
 from mcp.server.fastmcp import FastMCP
 
 from mcp_server.api_client import FlintAPI
-from mcp_server.tools import (
-    session,
-    settings,
-    logs,
-)
 from modules.activity.adapters.inbound import mcp_tools as activity_tools
 from modules.devices.adapters.inbound import mcp_tools as device_tools
 from modules.dns_filtering.adapters.inbound import mcp_tools as adblock
 from modules.lan_access.adapters.inbound import mcp_tools as lan_access
 from modules.split_vpn.adapters.inbound import mcp_tools as split_vpn
+from modules.system.adapters.inbound import mcp_tools as system_tools
 from modules.vpn_bypass.adapters.inbound import mcp_tools as vpn_bypass
 from modules.vpn_routing.adapters.inbound import mcp_tools as vpn_routing
 
@@ -53,14 +49,12 @@ mcp = FastMCP(
 api = FlintAPI(BASE_URL)
 
 # Register all tool modules
-session.register(mcp, api)
+system_tools.register(mcp, api)
 vpn_routing.register(mcp, api)
-settings.register(mcp, api)
 adblock.register(mcp, api)
 lan_access.register(mcp, api)
 vpn_bypass.register(mcp, api)
 split_vpn.register(mcp, api)
-logs.register(mcp, api)
 activity_tools.register(mcp, api)
 device_tools.register(mcp, api)
 

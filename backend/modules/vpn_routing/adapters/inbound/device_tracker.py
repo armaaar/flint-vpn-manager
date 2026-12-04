@@ -1,8 +1,8 @@
 """Device tracker — minimal background thread for new-device auto-assignment.
 
 Stage 8: This thread no longer caches device data on disk. All device fields
-(hostname, IP, online, class, label, speeds) are read live from the router via
-`router.get_dhcp_leases()` + `router.get_client_details()` in `app._build_devices_live`.
+(hostname, IP, online, class, label, speeds) are read live by the devices
+module; this tracker gets DHCP leases from it (``leases`` callable).
 
 The tracker's only remaining job is detecting NEW MACs that appear on the
 network and auto-assigning them to the guest profile (if one exists). This
@@ -14,7 +14,7 @@ reconcile the NoInternet ipset membership.
 
 import threading
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 import shared.persistence.profile_store as profile_store
 from consts import (
@@ -34,8 +34,11 @@ class DeviceTracker:
     Maintains in-memory state only — no JSON writes for device discovery.
     """
 
-    def __init__(self, router: RouterAPI, poll_interval: int = 30):
+    def __init__(self, router: RouterAPI, poll_interval: int = 30,
+                 leases: Optional[Callable[[], list]] = None):
         self.router = router
+        # DHCP leases come from the devices module (injected by the module).
+        self._leases = leases or (lambda: [])
         self.poll_interval = poll_interval
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
@@ -78,7 +81,7 @@ class DeviceTracker:
         in-memory `_known_macs` set).
         """
         try:
-            leases = self.router.devices.get_dhcp_leases()
+            leases = self._leases()
         except Exception:
             return  # Router unreachable — try again next tick
 
@@ -133,11 +136,12 @@ def get_tracker() -> Optional[DeviceTracker]:
     return _tracker
 
 
-def start_tracker(router: RouterAPI, poll_interval: int = 30) -> DeviceTracker:
+def start_tracker(router: RouterAPI, poll_interval: int = 30,
+                  leases: Optional[Callable[[], list]] = None) -> DeviceTracker:
     global _tracker
     if _tracker:
         _tracker.stop()
-    _tracker = DeviceTracker(router, poll_interval)
+    _tracker = DeviceTracker(router, poll_interval, leases)
     _tracker.start()
     return _tracker
 
