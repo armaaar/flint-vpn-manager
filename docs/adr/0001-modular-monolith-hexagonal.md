@@ -1,7 +1,12 @@
 # ADR-0001: Modular monolith with hexagonal modules
 
 ## Status
-Accepted (2026-12)
+Accepted (2026-12). **Migration complete (2026-12)**: every area now lives
+in `backend/modules/<name>/`; the legacy layer packages, the `sys.modules`
+shims, the `legacy_*` bridges and `service_registry.py` are gone. The
+composition root is `backend/bootstrap.py`; the `system` module's
+`SessionService` runs the modules' unlock/lock hooks. Current layout:
+[docs/internals/backend-structure.md](../internals/backend-structure.md).
 
 ## Context
 The backend was organised by technical layer (`routes/`, `services/`,
@@ -48,5 +53,5 @@ owner; safety rules are enforced in code; modules are testable against fakes
 of their ports.
 
 Negative: more packages and indirection; temporary shims and `legacy_*`
-bridges during migration; contributors must learn the module rules
-(`backend/modules/CLAUDE.md`).
+bridges during migration (removed once it completed); contributors must
+learn the module rules (`backend/modules/CLAUDE.md`).

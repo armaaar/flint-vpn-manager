@@ -16,7 +16,7 @@ The hardest design constraint in this project. Every piece of state lives at exa
 | Device hostname / IP | `/tmp/dhcp.leases` |
 | Device label / device class | `gl-client.{section}.alias` / `.class` |
 | Device online / speeds / signal | `ubus call gl-clients list` |
-| NoInternet firewall rules | `fvpn_noint_ips` ipset + `fvpn_noint_block` rule (single global pair, managed by `noint_sync.py`) |
+| NoInternet firewall rules | `fvpn_noint_ips` ipset + `fvpn_noint_block` rule (single global pair, managed by `modules/vpn_routing/adapters/outbound/noint_sync.py`) |
 | Networks GL VPN-routes (beyond `lan`/`guest`) | `route_policy.global.append_source_if`, derived from the router's own `fvpn_*` network list (no local copy). Synced on network create/delete and unlock by `RouterLanAccess.sync_vpn_source_ifs`. |
 
 ## Proton-canonical (resolved on demand by `server_id`)
@@ -101,16 +101,16 @@ Single function that produces the canonical profile list. Iterates `router.get_f
 ### `DevicesService.list_devices()` — `modules/devices/application/service.py`
 Live device list (`domain/devices.compose`). 5-second TTL cache, invalidated by the SSE tick, `AssignmentChanged` and `GroupDeleted`. Hostname fallback: DHCP → gl-clients `name` → MAC.
 
-### `DeviceService.resolve_assignments(store_data)` — `modules/vpn_routing/application/assignment_service.py`
+### `AssignmentService.resolve_assignments(store_data)` — `modules/vpn_routing/application/assignment_service.py`
 Merges router VPN assignments (from `from_mac`) with local non-VPN assignments.
 
 ### `VPNService.sync_noint_to_router()` — `modules/vpn_routing/application/vpn_service.py`
 Delegates to `modules/vpn_routing/adapters/outbound/noint_sync.py`'s `sync_noint_to_router`. Manages the `fvpn_noint_ips` ipset + `fvpn_noint_block` firewall rule for NoInternet groups.
 
-### SSE stream — `api_stream()` in `routes/stream.py`
+### SSE stream — `api_stream()` in `modules/vpn_routing/adapters/inbound/http_stream.py`
 Every 10 seconds pushes: `tunnel_health`, `kill_switch`, `profile_names`, `server_info`, `smart_protocol_status`, `devices`. Requires unlock (401 when locked).
 
-### Auto-optimizer — `auto_optimizer.py`
+### Auto-optimizer — `modules/vpn_routing/adapters/inbound/auto_optimizer.py`
 Reads live `build_profile_list`, calls `find_better_server` for connected profiles. Also refreshes server scores (~15min loads, ~3h full list).
 
 ### Backup / restore

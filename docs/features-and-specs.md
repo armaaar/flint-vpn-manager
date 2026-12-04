@@ -34,7 +34,7 @@ Route assigned devices through a ProtonVPN tunnel.
 Devices use the LAN's normal default route (no VPN). Useful for grouping trusted devices on direct internet.
 
 ### No Internet groups
-Devices have LAN access but no WAN. Implemented via the `fvpn_noint_ips` ipset + `fvpn_noint_block` firewall rule, managed by `noint_sync.py`. Multiple NoInternet groups can coexist (e.g. "Quarantine" + "Printers Only") -- they're distinguished by local profile_id, not by router state.
+Devices have LAN access but no WAN. Implemented via the `fvpn_noint_ips` ipset + `fvpn_noint_block` firewall rule, managed by `modules/vpn_routing/adapters/outbound/noint_sync.py`. Multiple NoInternet groups can coexist (e.g. "Quarantine" + "Printers Only") -- they're distinguished by local profile_id, not by router state.
 
 ---
 

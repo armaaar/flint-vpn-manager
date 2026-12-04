@@ -14,7 +14,7 @@ User-facing docs live at the top of `docs/`. Implementation deep-dives live in `
 - [docs/features-and-specs.md](docs/features-and-specs.md) — Detailed user-facing feature specs
 - [docs/sops-secrets.md](docs/sops-secrets.md) — SOPS-encrypted secrets: master password (auto-unlock), split VPN credentials
 
-**Architecture**: the backend is a modular monolith — `backend/modules/<name>/` (hexagonal bounded contexts) on top of `backend/shared/` (SSH transport + command guard, CLI tools, router-resource coordinators). Read [backend/modules/CLAUDE.md](backend/modules/CLAUDE.md) and [backend/shared/CLAUDE.md](backend/shared/CLAUDE.md) before adding code; decisions live in [docs/adr/](docs/adr/). Import rules are enforced by `.importlinter` (`tests/architecture`).
+**Architecture**: the backend is a modular monolith — `backend/modules/<name>/` (hexagonal bounded contexts) on top of `backend/shared/` (SSH transport + command guard, CLI tools, router-resource coordinators). Read [backend/modules/CLAUDE.md](backend/modules/CLAUDE.md) and [backend/shared/CLAUDE.md](backend/shared/CLAUDE.md) before adding code; decisions live in [docs/adr/](docs/adr/). Import rules are enforced by `.importlinter` (`tests/architecture`). Modules: `system` (session, settings, logs), `devices`, `vpn_routing`, `lan_access`, `dns_filtering`, `vpn_bypass`, `split_vpn`, `activity`; `backend/bootstrap.py` wires them. Frontend UI per module lives in `frontend/src/features/<module>/`, shared UI in `frontend/src/lib/ui/`.
 
 **Implementation internals** (`docs/internals/`) — **MUST READ before modifying these subsystems**; contain non-obvious constraints, real bugs that were hit, and design decisions that look wrong but are intentional:
 
@@ -112,15 +112,16 @@ source venv/bin/activate && python -m pytest tests/ --tb=short
 # Frontend unit tests
 cd frontend && export NVM_DIR="$HOME/.nvm" && . "$NVM_DIR/nvm.sh" && npx vitest run
 
-# Frontend E2E tests (requires backend running on :5000)
+# Frontend E2E tests (requires backend running on :5000). They run against the
+# LIVE app and router: a spec may only delete what it created itself.
 cd frontend && export NVM_DIR="$HOME/.nvm" && . "$NVM_DIR/nvm.sh" && npx playwright test
 
 # Frontend build (must be rebuilt before user tests in browser — Flask serves static/)
 cd frontend && export NVM_DIR="$HOME/.nvm" && . "$NVM_DIR/nvm.sh" && npm run build
 
-# Restart server (KEEP secrets.enc and config.json — never delete them)
-pkill -f "python backend/app.py"; sleep 1
-source venv/bin/activate && nohup python backend/app.py > /tmp/flintvpn.log 2>&1 &
+# Restart server (KEEP secrets.enc and config.json — never delete them).
+# Runs as the systemd unit flint-vpn-manager.service; it auto-unlocks from SOPS.
+sudo systemctl restart flint-vpn-manager.service
 ```
 
 ## Debugging
@@ -133,7 +134,7 @@ source venv/bin/activate && nohup python backend/app.py > /tmp/flintvpn.log 2>&1
 
 ### Common Issues
 - **Status out of sync**: check `uci show route_policy.fvpn_rule_XXXX.enabled` and `wg show wgclientN`
-- **Device not in expected group**: `uci show route_policy | grep from_mac`, check `_resolve_device_assignments`
+- **Device not in expected group**: `uci show route_policy | grep from_mac`, check `VPNService._resolve_device_assignments` (`modules/vpn_routing/application/vpn_service.py`)
 - **Orphan `@rule[N]`**: open dashboard to trigger self-heal, or `uci rename` manually
 - **VPN slow**: try different server. Filogic 880 does 200–400 Mbps WG (CPU-bound, no HW offload)
 - **Connecting forever**: `wg show` (latest handshake), `logread | grep openvpn`

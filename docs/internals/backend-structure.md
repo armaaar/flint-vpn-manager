@@ -1,373 +1,244 @@
 # Backend Package Structure
 
-The backend is a **modular monolith** in transition
-([ADR 0001](../adr/0001-modular-monolith-hexagonal.md)):
+The backend is a **modular monolith** ([ADR 0001](../adr/0001-modular-monolith-hexagonal.md)):
+one Flask process, one package per business area (`modules/<name>/`, hexagonal
+inside) on top of a shared kernel (`shared/`) that holds the technical
+plumbing. Rules live next to the code — read them before adding anything:
 
-- `modules/<name>/` — bounded-context modules, hexagonal inside (domain /
-  application + ports / adapters). Today: `activity`, `vpn_bypass`, `lan_access`, `dns_filtering`, `split_vpn`, `devices`. Rules:
-  [backend/modules/CLAUDE.md](../../backend/modules/CLAUDE.md).
-- `shared/` — the shared kernel: SSH transport + `CommandGuard`, generic CLI
-  tools, router-resource coordinators, `Module` protocol, `BackgroundJob`.
-  Rules: [backend/shared/CLAUDE.md](../../backend/shared/CLAUDE.md).
-- `bootstrap.py` — composition root + Flask app factory: logging, legacy
-  blueprints, modules (blueprint + `on_unlock`/`on_lock`), SOPS auto-unlock.
-  `app.py` is only the entry point.
-- **Legacy packages** (`routes`, `router`, `services`, `vpn`, `persistence`,
-  `background`, `proton_vpn`) — the original layer-per-technology layout,
-  described below. They migrate into modules one at a time (plan order:
-  `vpn_bypass` → `lan_access` → `dns_filtering` → `split_vpn` → `devices` →
-  `vpn_routing`); until then modules reach them only through
-  `adapters/outbound/legacy_*.py` bridges.
-
-Import rules are enforced by `.importlinter` (run by `tests/architecture`):
-`shared` imports no module or legacy package; code outside a module imports
-only its `module.py` (the MCP server only its `adapters/inbound/mcp_tools`);
-inside a module `adapters → application → domain`; a domain never imports
-`shared.router`, jobs or legacy packages.
-
-This document still describes the legacy packages in detail, since most code
-lives there.
+- [backend/modules/CLAUDE.md](../../backend/modules/CLAUDE.md) — module layout, rules, how to add a module
+- [backend/shared/CLAUDE.md](../../backend/shared/CLAUDE.md) — transport, coordinators, router shell rules, fwmark map
+- `backend/modules/<name>/CLAUDE.md` — per-module rules (summarised in [backend-modules.md](backend-modules.md))
 
 ## Directory Layout
 
 ```
 backend/
-├── app.py                          # entry point: app = bootstrap.create_app()
-├── bootstrap.py                    # composition root + app factory (logging, blueprints, modules, auto-unlock)
-├── consts.py                       # Shared constants (protocols, profile types, health states)
-├── service_registry.py             # Runtime singleton lifecycle (RouterAPI, ProtonAPI, VPNService, modules list)
+├── app.py                 # entry point: app = bootstrap.create_app(); starts SOPS auto-unlock
+├── bootstrap.py           # composition root: logging, build_modules(), create_app(), start_sops_auto_unlock()
+├── consts.py              # cross-cutting constants (protocols, profile types, health states, MTUs)
 │
-├── shared/                         # Shared kernel (see backend/shared/CLAUDE.md)
-│   ├── module.py                   # Module protocol + UnlockContext
-│   ├── jobs.py                     # BackgroundJob (interval daemon thread)
+├── shared/                # shared kernel — no business rules, imports no module
+│   ├── module.py          # Module protocol + UnlockContext(router, secrets)
+│   ├── events.py          # in-process EventBus (`bus`) + event dataclasses
+│   ├── jobs.py            # BackgroundJob (interval daemon thread)
+│   ├── persistence/       # config_store (ConfigStore), profile_store, secrets_manager, sops_store
 │   └── router/
-│       ├── ssh.py                  # RouterSsh: exec / exec_bytes / atomic read+write, never re-sends
-│       ├── guard.py                # CommandGuard: refuses network restart, rtp2.sh, ifup, conntrack -D …
-│       ├── tools/                  # uci, ipset, iptables, iproute, service_ctl, wg_show, files, procd
-│       └── coordination/           # one owner per shared resource: uci_lock, tunnel_ids, dnsmasq
+│       ├── ssh.py         # RouterSsh: exec / exec_bytes / read_file / write_file / write_bytes
+│       ├── guard.py       # CommandGuard: refuses network restart, firewall restart, rtp2.sh, ifup, conntrack -D …
+│       ├── hub.py         # RouterHub(RouterSsh): + lazy tools (uci, ipset_tool, iptables, ip6tables, iproute, service_ctl)
+│       ├── tools/         # uci, ipset, iptables, iproute, service_ctl, wg_show, files, procd
+│       └── coordination/  # one owner per shared router resource: uci_lock, tunnel_ids, dnsmasq,
+│                          #   ipv6_forward, chain_order, firewall_reload
 │
-├── modules/                        # Bounded contexts (see backend/modules/CLAUDE.md)
-│   ├── vpn_bypass/                 # VPN bypass exceptions (FVPN_BYPASS chain, table 1008, presets)
-│   ├── lan_access/                 # LAN networks, zone forwardings, isolation, IPv6, device exceptions
-│   ├── dns_filtering/              # ad/tracker blocklist → addn-hosts in per-group dnsmasq; daily refresh
-│   ├── split_vpn/                  # third-party VPNs (Barracuda, NetExtender) in router netns, per group/destination
-│   ├── devices/                    # live device list, gl-client labels, reserved IPs (DHCP static leases)
-│   └── activity/                   # per-device DNS / connection / usage history (DuckDB)
-│       ├── module.py               # public API + wiring (ActivityModule)
-│       ├── domain/                 # pure parsers, attribution, ingest
-│       ├── application/            # use cases + ports.py
-│       └── adapters/{inbound,outbound}/  # http, mcp_tools / router, DuckDB, classifiers, DB-IP
+├── modules/               # bounded contexts (system, devices, vpn_routing, lan_access,
+│   │                      #   dns_filtering, vpn_bypass, split_vpn, activity)
+│   └── <name>/
+│       ├── module.py      # PUBLIC API + wiring (the only thing other code imports)
+│       ├── domain/        # pure rules + value objects (stdlib only, no I/O)
+│       ├── application/   # use cases + ports.py (Protocols for everything outside)
+│       ├── adapters/
+│       │   ├── inbound/   # http*.py (Flask blueprint factories), mcp_*.py (MCP tools), jobs
+│       │   └── outbound/  # router_*.py, config/DB repositories, peers.py, external services
+│       └── CLAUDE.md      # module-specific rules
 │
-├── routes/                         # Flask route blueprints (no business logic)
-│   ├── __init__.py
-│   ├── _helpers.py                 # Shared: require_unlocked decorator, service getters, location cache
-│   ├── auth.py                     # /api/status, /api/setup, /api/unlock, /api/lock
-│   ├── profiles.py                 # Profile CRUD, server selection, tunnel control, refresh, latency
-│   ├── devices.py                  # PUT /api/devices/<mac>/profile — group assignment
-│   ├── settings.py                 # /api/settings/*, server prefs, credentials
-│   ├── stream.py                   # /api/stream — SSE live updates (10s tick)
-│   ├── logs.py                     # /api/logs — log file listing, reading, clearing
-│
-├── router/                         # Everything that talks to the router via SSH
-│   ├── api.py                      # SSH transport + lazy facade/tool hub (~270 lines)
-│   ├── types.py                    # TypedDicts (WgRouterInfo, TunnelStatus, etc.)
-│   ├── tunnel_id_alloc.py          # alias of shared/router/coordination/tunnel_ids.py
-│   ├── ipset_ops.py                # Proton-wg MAC-based ipset operations
-│   ├── noint_sync.py               # NoInternet WAN block enforcement
-│   ├── tools/                      # sys.modules aliases of shared/router/tools (import from shared)
-│   │   ├── __init__.py             # SshExecutor protocol + re-exports
-│   │   ├── uci.py                  # UCI config management
-│   │   ├── ipset.py                # Kernel ipset operations
-│   │   ├── iptables.py             # iptables chain/rule management
-│   │   ├── iproute.py              # iproute2 interface/routing management
-│   │   ├── service_ctl.py          # init.d + WiFi service control
-│   │   └── wg_show.py              # WireGuard handshake/transfer parsing
-│   └── facades/                    # Feature facades (one per router subsystem)
-│       ├── policy.py               # Route policy rules, kill switch, naming
-│       ├── tunnel.py               # Tunnel up/down, health monitoring
-│       ├── firewall.py             # UCI batch apply, ipset CRUD, mDNS
-│       ├── devices.py              # device → VPN assignments (discovery: modules/devices)
-│       ├── wireguard.py            # Kernel WG peer CRUD + live hot-swap
-│       ├── openvpn.py              # OpenVPN client CRUD
-│       ├── proton_wg.py            # Userspace WG TCP/TLS full lifecycle
-│
-├── services/                       # Business logic orchestrators (no SSH, no Flask)
-│   ├── vpn_service.py              # Top-level facade: composes ProfileService + DeviceService + sync
-│   ├── profile_service.py          # Profile CRUD + mutations (create, delete, change_type, switch_server, change_protocol)
-│   ├── profile_list_builder.py     # Read-only profile list query (merges router + local + Proton)
-│   ├── backup_service.py           # Profile store backup/restore to router
-│   ├── device_service.py           # Device → group assignment
-│
-├── proton_vpn/                     # ProtonVPN API integration
-│   ├── api.py                      # Login, server list, WG/OVPN config generation
-│   ├── server_optimizer.py         # Server scoring, filtering, selection
-│   └── latency_probe.py            # TCP latency measurement from router
-│
-├── vpn/                            # VPN protocol logic (no SSH, no Flask)
-│   ├── tunnel_strategy.py          # Strategy pattern: WG/OVPN/ProtonWG operations
-│   ├── smart_protocol.py           # Automatic protocol fallback state machine
-│   ├── protocol_limits.py          # Protocol slot counting and enforcement
-│   ├── profile_healer.py           # Startup self-healing for tunnel ID collisions
-│   └── profile_keys.py             # Profile ↔ router key-matching helpers
-│
-├── persistence/                    # Local data storage (no network, no SSH)
-│   ├── profile_store.py            # Atomic JSON read/write for profile_store.json
-│   └── secrets_manager.py          # Fernet-encrypted credentials (secrets.enc)
-│
-├── background/                     # Daemon threads
-│   ├── auto_optimizer.py            # Server switch + cert renewal + score refresh + blocklist
-│   └── device_tracker.py            # New-device auto-assignment (polls DHCP every 30s)
-│
-└── mcp_server/                     # MCP server for Claude AI integration
-    ├── server.py                    # FastMCP entry point + tool registration
-    ├── api_client.py                # HTTP client wrapping the Flask REST API
-    └── tools/                       # One module per tool domain
-        ├── session.py               # status, unlock, lock
-        ├── groups.py                # CRUD, reorder, guest
-        ├── tunnels.py               # connect, disconnect, switch, protocol, type
-        ├── servers.py               # browse, countries, ports, latency, preferences
-        ├── devices.py               # assign, refresh (list/label/IP: modules/devices)
-        ├── settings.py              # get, update, location, vpn-status
-        └── logs.py                  # list, read, clear
+└── mcp_server/            # separate MCP process (FastMCP, stdio)
+    ├── server.py          # registers every module's adapters/inbound/mcp_tools.register(mcp, api)
+    └── api_client.py      # HTTP client for the Flask REST API (localhost:5000)
 ```
 
-## Package Dependency Graph (legacy packages)
+`vpn_routing` is the largest module and splits its inbound adapters by
+concern (`http_profiles.py`, `http_assignments.py`, `http_server_prefs.py`,
+`http_stream.py`, `mcp_groups.py`, `mcp_tunnels.py`, …); its background jobs
+(`auto_optimizer.py`, `device_tracker.py`) are inbound adapters too. Other
+modules use a single `http.py` / `mcp_tools.py` and start their jobs from
+`module.py` with `shared.jobs.BackgroundJob`.
 
-`modules/*` sit beside `services` and may depend on `shared` and (through
-`legacy_*` bridges only) on legacy packages; `shared` depends on nothing.
+Runtime data: `backend/config.json` (via `shared/persistence/config_store.py`),
+`backend/profile_store.json`, `backend/secrets.enc`, `backend/data/`
+(activity DuckDB + classifier/GeoIP files) — all gitignored.
 
-```
-                    ┌──────────┐
-                    │  app.py  │  service_registry.py
-                    └────┬─────┘
-                         │ uses
-          ┌──────────────┼──────────────┐
-          ▼              ▼              ▼
-    ┌──────────┐  ┌───────────┐  ┌────────────┐
-    │ services │  │ background│  │ proton_vpn │
-    └────┬─────┘  └─────┬─────┘  └────────────┘
-         │              │
-         │   uses       │ uses
-         ▼              ▼
-    ┌──────────┐  ┌──────────┐
-    │   vpn    │  │  router  │
-    └────┬─────┘  └──────────┘
-         │              │
-         │   uses       │ uses
-         ▼              ▼
-    ┌─────────────┐
-    │ persistence │
-    └─────────────┘
-```
+## Dependency Rules (`.importlinter`)
 
-**Rules:**
-- Arrows point downward — a package may only import from packages below it
-- `consts.py` is importable by all packages (it has no dependencies)
-- `router` never imports from `services`, `vpn`, or `proton_vpn`
-- `persistence` never imports from any other package (except `consts`)
-- `services` orchestrates `router`, `vpn`, `proton_vpn`, and `persistence`
-- `background` threads access `router`, `persistence`, and `proton_vpn` directly
+Enforced by `tests/architecture/test_import_contracts.py` (runs `lint-imports`
+with `PYTHONPATH=backend`; it also fails if a module is missing from the
+`module-layers` containers). Five contracts:
 
-## Package Details
+| Contract | Type | Rule |
+|---|---|---|
+| `shared-is-a-leaf` | forbidden | `shared` imports neither `modules` nor `mcp_server` |
+| `module-public-api` | independence | `modules.*` never import each other — peers are wired as callables in `bootstrap.py` |
+| `mcp-tools-only` | forbidden | `mcp_server` must not import any module's `domain`, `application`, `adapters.outbound` or `module` (only `adapters.inbound.mcp_*`) |
+| `module-layers` | layers | inside each module: `module` → `adapters` → `application` → `domain` (dependencies point inward) |
+| `domain-is-pure` | forbidden | `modules.*.domain` imports no `shared.router`, `shared.jobs` or `shared.persistence` |
 
-### `router/` — Router Communication
+`app.py`, `bootstrap.py` and `consts.py` are single-file modules outside the
+root packages: `bootstrap.py` may import anything, `consts.py` is importable
+from everywhere (it has no dependencies).
 
-Everything that sends SSH commands to the GL.iNet Flint 2. Organized in three layers:
+A second architecture test, `tests/architecture/test_router_hub_usage.py`,
+checks that every `ctx.router.<attr>` a `module.py` reads at unlock exists on
+the real `RouterAPI` — module tests use `MagicMock()` routers that accept any
+attribute, so a removed hub accessor would otherwise only fail live.
 
-| Layer | Location | Purpose |
-|-------|----------|---------|
-| **SSH Transport** | `modules/vpn_routing/adapters/outbound/router_api.py` | Paramiko SSH connection, `exec()`, `write_file()`, `read_file()` |
-| **Tool Layer** | `router/tools/` | Typed wrappers for UCI, ipset, iptables, iproute2, service control |
-| **Feature Facades** | `router/facades/` | Domain-specific operations (one facade per router subsystem) |
+## Composition Root and Lifecycle
 
-`RouterAPI` in `modules/vpn_routing/adapters/outbound/router_api.py` is the hub — it exposes lazy-loaded properties for both layers. Callers access facades via `router.policy.*`, `router.tunnel.*`, `router.wireguard.*`, etc.
+`bootstrap.py` is the only place that knows every module:
 
-Each facade declares its tool dependencies in its constructor:
+- `build_modules()` constructs each module and wires peers (below). The list
+  order is the **unlock order**: `devices` → `vpn_routing` → `lan_access` →
+  `dns_filtering` → `vpn_bypass` → `split_vpn` → `activity`. `system` is built
+  last and receives that list as `Modules([...])` (its `ModuleLifecycle` port).
+- `create_app()` configures logging (`logs/app.log`, `error.log`,
+  `access.log`), registers every module's `blueprint()`, stores the modules
+  in `app.extensions["fvpn"]`, and serves `static/index.html` at `/`.
+- `start_sops_auto_unlock(app)` (called from `app.py`'s `__main__` only) runs
+  `SessionService.auto_unlock()` once in a background thread; it never raises.
+
+Unlock (`POST /api/unlock` or auto-unlock) → `modules/system/application/session.py`
+`SessionService` decrypts the secrets, builds the session's `RouterAPI` with
+the `RouterFactory` (`modules.vpn_routing.module.build_router`), and calls
+`Modules.unlock(router, secrets)`, which runs each module's
+`on_unlock(UnlockContext(router, secrets))` in order. A module that raises is
+logged and skipped — it never blocks the others or the login.
+
+Why the order matters:
+
+- `devices` first — VPN routing's device tracker reads DHCP leases from it.
+- `vpn_routing` second — it **restores `profile_store.json` from the router
+  backup** (`check_and_auto_restore`) before anything reads the store, then
+  registers the save-callback that pushes every save back to the router,
+  runs the first tracker poll, IPv6 leak protection, chain order, NoInternet
+  sync, proton-wg ipset reconciliation and starts the auto-optimizer.
+- `lan_access` re-applies device exceptions on every unlock (the
+  priority-50 LAN ip rules must exist even with zero exceptions).
+
+Lock calls every `on_lock()` (stop jobs, drop the session service). A router
+IP change is lock → drop the old `RouterAPI` → re-unlock with the cached
+secrets (`SessionService.restart_for_new_router`). While locked, a module's
+`service()` returns `None` and its routes answer 401.
+
+## How Modules Talk
+
+**Synchronous lookups — lazy peer callables.** A module that needs another
+module's data declares a port in its `application/ports.py` and implements
+it in `adapters/outbound/peers.py` over a callable injected by
+`build_modules()`:
 
 ```python
-class RouterPolicy:
-    def __init__(self, uci: Uci, ssh: SshExecutor):
-        self._uci = uci
-        self._ssh = ssh  # raw exec for grep/pipe queries
+vpn = VpnRoutingModule(devices_service=lambda: devices.service(),
+                       lan_service=lambda: lan.service())
+devices = DevicesModule(lan_service=lambda: lan.service(),
+                        assignments=vpn.device_assignments)
 ```
 
-See [router-layer-internals.md](router-layer-internals.md) for the full design, testing patterns, and conventions.
+The callables are lazy because the peer may unlock later and is `None` while
+locked — adapters must treat `None` as "nothing there". Public lookups other
+modules use: `VpnRoutingModule.groups()`, `groups_by_id()`, `group_ipsets()`,
+`dnsmasq_ifaces()`, `device_assignments()`; `DevicesModule.service()`;
+`LanAccessModule.service()`.
 
-### `routes/` — Flask Blueprints
+**Reactions — events.** A module publishes a fact on `shared.events.bus`;
+interested modules subscribed in their constructor. Handlers run
+synchronously in the publisher's thread; a failing handler is logged and
+never fails the publisher.
 
-Legacy blueprints, one per route domain (migrated areas serve theirs from `modules/<name>/adapters/inbound/http.py`). Each imports shared helpers from `routes/_helpers.py` (the `require_unlocked` decorator, service getters, location cache). No business logic — routes parse requests, delegate to services, and format responses.
+| Event | Published by | Consumed by |
+|---|---|---|
+| `GroupDeleted(group_id)` | vpn_routing (`http_profiles.py`, after delete) | devices (cache), vpn_bypass (drop scope), split_vpn (drop group) |
+| `GroupChanged(group_id=None)` | vpn_routing (`VPNService.sync_adblock_to_router`) | dns_filtering (`sync` → re-target dnsmasq) |
+| `AssignmentChanged(mac, group_id)` | vpn_routing (`http_assignments.py`) | devices (cache), split_vpn (refresh device sets) |
+| `NetworksChanged()` | lan_access (subnet list changed) | — (no subscriber yet) |
+| `SettingsChanged(changes)` | system (`SettingsService`) | vpn_routing (alternative routing, global IPv6) |
+| `DevicesChanged()` | — (defined, not published yet) | — |
 
-| Blueprint | Routes | Purpose |
-|-----------|--------|---------|
-| `auth.py` | 4 | Status, setup, unlock (bootstraps all services), lock |
-| `profiles.py` | 17 | Profile CRUD, server selection, tunnel control, refresh, latency |
-| `devices.py` | 1 | Device → group assignment |
-| `settings.py` | 8 | App settings, server prefs, credentials |
-| `stream.py` | 1 | SSE live updates (10s tick: health, devices, smart protocol) |
-| `logs.py` | 3 | Log file listing, reading, clearing |
+Never call another module from a route handler to "also tell" it — publish
+an event or go through a port.
 
-### `services/` — Business Logic
+## Router Access: `RouterHub` vs `RouterAPI`
 
-Orchestrators that combine router operations, Proton API calls, and local persistence into user-facing workflows. No Flask dependency — testable without HTTP.
+- `shared/router/hub.py` — `RouterHub(RouterSsh)`: transport + lazily-built
+  generic tools (`uci`, `ipset_tool`, `iptables`, `ip6tables`, `iproute`,
+  `service_ctl`) and `get_router_fingerprint()`. This is the contract every
+  module relies on through `UnlockContext.router`.
+- `modules/vpn_routing/adapters/outbound/router_api.py` — `RouterAPI(RouterHub)`
+  adds VPN routing's facades (`policy`, `tunnel`, `firewall`, `devices`,
+  `wireguard`, `openvpn`, `proton_wg`, `ipset_ops`, `noint`). It is the
+  object actually passed at runtime, but **other modules must use only the
+  hub part** — each builds its own router adapter from the hub's tools in
+  `module.py` (`build_router_adapter(router)`).
 
-| Module | Responsibility |
-|--------|---------------|
-| `vpn_service.py` | Top-level facade (~276 lines). Composes `ProfileService`, `DeviceService`, `SmartProtocolManager`. Owns tunnel control (connect/disconnect), sync operations, device delegation. |
-| `profile_service.py` | Profile CRUD + mutations (~680 lines). `create`, `update`, `delete`, `change_type`, `switch_server`, `change_protocol`, `reorder`, `set_guest`. Uses callbacks for cross-cutting sync. |
-| `profile_list_builder.py` | Read-only profile list query (~244 lines). Merges router rules + local store + Proton server data. |
-| `backup_service.py` | Profile store backup/restore to router. Silent disaster recovery on unlock. |
-| `device_service.py` | Device → group assignment (`resolve_assignments`, `assign_device`). Branches by protocol: kernel WG/OVPN → router, proton-wg → ipset, non-VPN → local store. |
-
-### `proton_vpn/` — ProtonVPN Integration
-
-Talks to ProtonVPN's API. No router dependency — these modules produce configs that the router layer consumes.
-
-| Module | Responsibility |
-|--------|---------------|
-| `api.py` | Login (with 2FA), server list, WG/OVPN config generation, cert management, sessions, alternative routing. |
-| `server_optimizer.py` | Pure scoring functions: Proton score → blacklist filter → favourite boost → latency tiebreaker. |
-| `latency_probe.py` | TCP connect-time measurement **from the router** via SSH. Never locally (host may be behind VPN). |
-
-### `vpn/` — Protocol Logic
-
-Protocol-specific logic that doesn't touch SSH directly. These modules know about VPN protocols but delegate router operations to the router package.
-
-| Module | Responsibility |
-|--------|---------------|
-| `tunnel_strategy.py` | Strategy pattern: `WireGuardStrategy`, `OpenVPNStrategy`, `ProtonWGStrategy`. Uniform interface for create/delete/connect/disconnect/switch/health. |
-| `smart_protocol.py` | Automatic protocol fallback: WG UDP → WG TCP → WG TLS → OVPN UDP → OVPN TCP (45s timeout per attempt). |
-| `protocol_limits.py` | Slot enforcement: max 5 WG, 4 proton-wg, 5 OVPN. |
-| `profile_healer.py` | Startup self-healing for duplicate tunnel IDs (proton-wg ipset collisions). |
-| `profile_keys.py` | Stable `(protocol, peer_id)` tuples for matching local profiles to router rules. |
-
-See [tunnel-strategy-internals.md](tunnel-strategy-internals.md) for the strategy pattern design.
-
-### `persistence/` — Local Storage
-
-Pure data access — no network, no SSH, no business logic.
-
-| Module | Responsibility |
-|--------|---------------|
-| `profile_store.py` | Atomic JSON read/write for `profile_store.json`. Stores UI metadata, non-VPN assignments, WG keys, cert expiry. |
-| `secrets_manager.py` | Fernet encryption (AES-128-CBC + HMAC-SHA256, PBKDF2) for `secrets.enc`. |
-
-### `background/` — Daemon Threads
-
-Long-running background tasks that poll for changes.
-
-| Module | Responsibility |
-|--------|---------------|
-| `auto_optimizer.py` | Polls every 60s. Four jobs: server data refresh (~15min), server optimization (daily), cert renewal (daily), blocklist update (daily). |
-| `device_tracker.py` | Polls DHCP every 30s. Auto-assigns new MACs to guest profile. |
+Details, constructor signatures and testing patterns:
+[router-layer-internals.md](router-layer-internals.md).
 
 ## Import Conventions
 
 ```python
-# Shared kernel (new code)
+# Shared kernel
 from shared.router.tools.uci import Uci
 from shared.router.coordination import DnsmasqInstances
+from shared.router.coordination.tunnel_ids import next_tunnel_id
+from shared.events import bus, GroupDeleted
 from shared.jobs import BackgroundJob
+from shared.module import UnlockContext
+import shared.persistence.profile_store as ps
+import shared.persistence.secrets_manager as sm
 
-# A module — only through its public module.py
-from modules.activity.module import ActivityModule
+# Inside a module: absolute imports of its own layers
+from modules.vpn_routing.application.tunnel_strategy import get_strategy
+from modules.vpn_routing.domain.server_selection import find_better_server
 
-# Router package (legacy)
-from router.api import RouterAPI
-from router.facades.policy import RouterPolicy
+# From outside a module (bootstrap, tests of wiring): only module.py
+from modules.lan_access.module import LanAccessModule
 
-# Services
-from services.vpn_service import VPNService
-
-# ProtonVPN
-from proton_vpn.api import ProtonAPI
-
-# VPN protocol logic
-from vpn.tunnel_strategy import get_strategy
-
-# Persistence
-import persistence.profile_store as ps
-import persistence.secrets_manager as sm
-
-# Background
-from background.device_tracker import DeviceTracker
-
-# Shared constants (importable from anywhere)
+# Constants (anywhere)
 from consts import PROTO_WIREGUARD, HEALTH_GREEN
 ```
 
 ## Where to Put New Code
 
-| You're adding... | Put it in... | Why |
-|-----------------|-------------|-----|
-| A new feature area (own data, rules, router artifacts) | a new `modules/<name>/` | Bounded context — see `backend/modules/CLAUDE.md` |
-| Something a router resource shared by several features needs (dnsmasq, firewall, UCI commits, tunnel IDs) | `shared/router/coordination/` | One owner per shared resource |
-| A new router CLI tool wrapper | `shared/router/tools/` | Tool layer — consistent quoting/idempotency |
-| A new router feature (e.g. QoS) | `router/facades/` | One facade per router subsystem |
-| A new VPN protocol | `modules/vpn_routing/application/tunnel_strategy.py` + `router/facades/` | Strategy subclass + router facade |
-| Business logic that combines router + Proton | `services/` | Orchestration layer |
-| A new background polling job | `background/` | Daemon threads |
-| A new ProtonVPN API feature | `proton_vpn/` | Proton integration |
-| Local data storage | `persistence/` | No network deps |
-| A shared constant | `consts.py` | Cross-package constants |
+| You're adding... | Put it in... |
+|---|---|
+| A new feature area with its own data, rules or router artifacts | a new `modules/<name>/` — follow "Adding a module" in [backend/modules/CLAUDE.md](../../backend/modules/CLAUDE.md) (bootstrap + `.importlinter` + nested `CLAUDE.md` + internals doc) |
+| A pure rule / validation / calculation | `modules/<name>/domain/` |
+| A use case (orchestrates ports) | `modules/<name>/application/` (+ a Protocol in `ports.py` if it needs something new from outside) |
+| A REST endpoint | the owning module's `adapters/inbound/http*.py` blueprint factory |
+| An MCP tool | the owning module's `adapters/inbound/mcp_*.py` (registered from its `mcp_tools.py`) |
+| A background job | `shared.jobs.BackgroundJob` started/stopped in the module's `on_unlock`/`on_lock` |
+| Router commands for one feature | the owning module's `adapters/outbound/router_<x>.py`, built from hub tools |
+| Data another module owns | a port + `adapters/outbound/peers.py` over the peer's `module.py` API, wired in `bootstrap.build_modules()` |
+| A reaction to another module's change | subscribe to a `shared/events.py` event in your `module.py` (add the event there if new) |
+| A router resource several modules touch (dnsmasq, firewall reload, UCI commit, chain heads, tunnel IDs, IPv6 forward) | `shared/router/coordination/` |
+| A new router CLI tool wrapper | `shared/router/tools/` (+ a lazy property on `RouterHub` if modules need it) |
+| A new VPN protocol | `modules/vpn_routing/application/tunnel_strategy.py` + a `router_<proto>.py` facade wired into `RouterAPI` — see [tunnel-strategy-internals.md](tunnel-strategy-internals.md) |
+| A ProtonVPN API feature | `modules/vpn_routing/adapters/outbound/proton_api.py` |
+| A new `config.json` section | a module `config_store.py` adapter over `shared.persistence.config_store` (`ConfigSection` / `mutate`) — never write the file directly |
+| A cross-module constant | `consts.py` |
 
 ## Testing Structure
 
-Tests mirror the source structure, organized into subdirectories by layer:
+Tests mirror the modules:
 
 ```
 tests/
-├── architecture/                   # import-linter contracts (.importlinter)
-├── test_shared/                    # RouterSsh, CommandGuard, tools, coordinators, jobs
-├── test_activity/                  # activity module: domain, use cases (in-memory fakes), adapters, routes
-├── conftest.py                     # Shared fixtures (tmp_data_dir)
-├── test_app.py                     # Flask endpoint tests (legacy)
-├── test_router_api.py              # RouterAPI integration tests
-├── test_vpn_service.py             # VPN service orchestration tests
-├── test_profile_service.py         # Profile CRUD + mutation tests
-├── test_device_service.py          # Device assignment tests
-├── test_smart_protocol.py          # Smart protocol state machine tests
-├── test_tunnel_strategy.py         # Strategy pattern tests
-├── test_device_tracker.py          # Device tracker tests
-├── test_auto_optimizer.py          # Auto optimizer tests
-├── test_ipset_ops.py               # IpsetOps tests
-├── test_noint_sync.py              # NoInternet sync tests
-├── test_lan_access/                # lan_access module: service, router adapter, http, module
-├── test_dns_filtering/             # dns_filtering module: service, router adapter, http, module
-├── test_split_vpn/                 # split_vpn module: service, router adapter, runtime, totp, http, mcp, module
-├── test_devices/                   # devices module: domain, service, router adapter, http, module
-├── test_protocol_limits.py         # Protocol limits tests
-├── test_latency_probe.py           # Latency probe tests
-├── test_proton_api.py              # ProtonVPN API tests
-├── test_server_optimizer.py        # Server optimizer tests
-├── test_profile_store.py           # Profile store tests
-├── test_secrets.py                 # Secrets manager tests
-├── test_router_tools/              # Tool layer unit tests
-│   ├── test_uci.py
-│   ├── test_ipset.py
-│   ├── test_iptables.py
-│   ├── test_iproute.py
-│   ├── test_service_ctl.py
-│   ├── test_wg_show.py
-│   └── test_integration.py         # Live router integration tests
-├── test_router_facades/            # Facade layer tests (mock tools)
-│   ├── conftest.py                 # Shared fixtures (uci, ssh, ipset, etc.)
-│   ├── test_policy.py
-│   ├── test_tunnel.py
-│   ├── test_firewall.py
-│   ├── test_wireguard.py
-│   ├── test_openvpn.py
-│   ├── test_devices.py
-│   └── test_proton_wg.py
-└── test_routes/                    # Flask route endpoint tests
-    ├── conftest.py                 # Flask test client + mock registry
-    ├── test_auth.py
-    ├── test_profiles.py
-    ├── test_devices.py
-    ├── test_settings.py
-    └── test_logs.py
+├── architecture/            # import contracts + router-hub accessor check
+├── conftest.py              # shared fixtures (tmp_data_dir, …)
+├── router_fakes.py          # mock ssh/uci/ipset/iptables/iproute/service_ctl fixtures
+├── test_app.py              # app-level REST endpoint tests (Flask test client, mocked router/Proton)
+├── test_shared/             # RouterSsh, CommandGuard, coordinators, jobs, persistence
+│   └── tools/               # tool-layer unit tests (+ test_integration.py, live router)
+├── test_system/             # session, http
+├── test_devices/            # domain, service, router adapter, http, module
+├── test_vpn_routing/        # services, strategies, smart protocol, server selection, jobs, RouterAPI
+│   ├── router_adapters/     # facade tests (policy, tunnel, firewall, devices, wireguard, openvpn, proton_wg)
+│   └── http/                # blueprint tests (profiles, assignments, server prefs)
+├── test_lan_access/  test_dns_filtering/  test_vpn_bypass/
+├── test_split_vpn/          # + runtime artifacts, totp, mcp tools
+└── test_activity/           # domain, application (in-memory fakes), adapters, module
 ```
 
-Tests marked `@pytest.mark.integration` require a live router connection
-(they create WG peers and restart vpn-client) and are excluded by
-`pytest.ini` (`-m "not integration"`). Run them only on purpose with
-`pytest -m integration`.
+Per module: domain + use cases against in-memory fakes of the ports, router
+adapters against a recording fake SSH, one route test per endpoint.
+
+Tests marked `@pytest.mark.integration` require a live router (they create
+WG peers and restart vpn-client) and are excluded by `pytest.ini`
+(`-m "not integration"`). Run them only on purpose with `pytest -m integration`.

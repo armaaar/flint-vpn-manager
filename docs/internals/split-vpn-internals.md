@@ -305,10 +305,11 @@ would otherwise break, both seen live:
 - **GL empties `src_mac_<tunnel>`** when a kernel WG/OpenVPN rule is disabled
   (`from_mac` in UCI stays). Matching only that set leaves the tunnel up but
   unused. So each slot also matches its own `fvpn_svN_src` (`hash:mac`),
-  filled from the group members (`DeviceService.resolve_assignments`: UCI
+  filled from the group members (`AssignmentService.resolve_assignments`: UCI
   `from_mac` + proton-wg store) on every `reapply_all`, in the firewall
   include too, and refreshed after each device assignment
-  (`on_assignment_changed`, called from `PUT /api/devices/<mac>/profile`).
+  (`on_assignment_changed`, on the `AssignmentChanged` event that
+  `PUT /api/devices/<mac>/profile` publishes).
   The group-ipset rule is kept as well, so a device the tracker auto-assigns
   works right away while the tunnel is up.
 - **The tunnel's dnsmasq instance disappears** with the tunnel, and the group's

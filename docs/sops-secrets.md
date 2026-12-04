@@ -26,4 +26,4 @@ Changes are picked up automatically (the app re-reads the file when it changes; 
 
 ## How the app reads it
 
-`backend/shared/persistence/sops_store.py` runs `sops --decrypt --output-type json` (looking for `sops` on `PATH` and in `~/.local/bin`, since systemd services don't have it on `PATH`) and keeps the result in memory only. `routes/auth.auto_unlock_from_sops()` runs once in a background thread when the server starts. Errors (missing file, no key, placeholder values) are logged and the app simply stays locked / uses the other credential source.
+`backend/shared/persistence/sops_store.py` runs `sops --decrypt --output-type json` (looking for `sops` on `PATH` and in `~/.local/bin`, since systemd services don't have it on `PATH`) and keeps the result in memory only. `SessionService.auto_unlock()` (`backend/modules/system/application/session.py`) runs once in a background thread when the server starts (`bootstrap.start_sops_auto_unlock`). Errors (missing file, no key, placeholder values) are logged and the app simply stays locked / uses the other credential source.

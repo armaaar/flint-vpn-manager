@@ -21,7 +21,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 - **Symptom**: VPN bypass domain rules created ipsets (`fvpn_byp_*`) but they stayed empty. Resolved IPs never made it into the ipset; traffic to those domains still went through VPN.
 - **Root cause**: Code wrote the dnsmasq conf to `/etc/dnsmasq.d/fvpn_bypass.conf`, but the main dnsmasq on Flint 2 uses `conf-dir=/tmp/dnsmasq.d` (verify via `grep conf-dir /var/etc/dnsmasq.conf.*`). The `ipset=` directive was never loaded.
 - **Debug**: `cat /etc/dnsmasq.d/fvpn_bypass.conf` existed; `ipset list fvpn_byp_xxx_b1` had 0 entries after DNS queries; `grep conf-dir /var/etc/dnsmasq.conf.*` revealed the actual path.
-- **Fix**: `BYPASS_DNSMASQ_CONF` in [backend/consts.py](backend/consts.py) → `/tmp/dnsmasq.d/fvpn_bypass.conf`. Full `/etc/init.d/dnsmasq restart` needed (SIGHUP doesn't reload `ipset=` directives).
+- **Fix**: `BYPASS_DNSMASQ_CONF` in [backend/consts.py](../../backend/consts.py) → `/tmp/dnsmasq.d/fvpn_bypass.conf`. Full `/etc/init.d/dnsmasq restart` needed (SIGHUP doesn't reload `ipset=` directives).
 
 #### Synchronous dnsmasq restart blocks unlock for 18s `ACTIVE`
 - **Symptom**: After adding a VPN bypass with domain rules, unlock took ~21s vs. expected ~3.5s. Per-step timing log: `vpn_bypass=18.07s` dominated.
@@ -32,12 +32,12 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 #### Blocklist re-uploaded on every startup (~70 MB, 35s) `ACTIVE`
 - **Symptom**: Unlock repeatedly took 21–35s because the full HaGeZi blocklist was re-downloaded and re-uploaded on every boot.
 - **Root cause**: `AutoOptimizer._last_blocklist_check_date` was in-memory only; on every process start it was `None`, so the first optimizer tick always re-ran `check_and_update_blocklist()` regardless of router state.
-- **Debug**: Traced unlock flow in `routes/auth.py`; saw optimizer poll_loop always calling the update on first tick; inspected `adblock.last_updated` in `config.json`.
+- **Debug**: Traced unlock flow in `routes/auth.py` (now `modules/system/application/session.py` + each module's `on_unlock`); saw optimizer poll_loop always calling the update on first tick; inspected `adblock.last_updated` in `config.json`.
 - **Fix**: Three layers — (1) seed the last-check date from persisted `adblock.last_updated` at init; (2) first-check short-circuit via the router adapter's `has_blocklist()` (SSH `grep -c`); (3) SHA-256 `blocklist_hash` dedup so identical content doesn't re-upload. Now `DnsFilteringService.daily_update` (module `dns_filtering`, its own daily job — no longer in the auto-optimizer).
 
 #### Adblock silently degrades when blocklist file is missing `ACTIVE`
 - **Symptom**: Fresh router / deleted `blocklist.hosts` — profiles still showed `adblock: true`, but nothing was being blocked. No warning, no re-fetch.
-- **Root cause**: `sync_adblock()` ([backend/modules/dns_filtering/adapters/outbound/router_adblock.py](backend/modules/dns_filtering/adapters/outbound/router_adblock.py)) calls `has_blocklist()`; if the file is missing it removes all snippets and returns silently.
+- **Root cause**: `sync_adblock()` ([backend/modules/dns_filtering/adapters/outbound/router_adblock.py](../../backend/modules/dns_filtering/adapters/outbound/router_adblock.py)) calls `has_blocklist()`; if the file is missing it removes all snippets and returns silently.
 - **Debug**: `ls /etc/fvpn/blocklist.hosts`, read the `has_blocklist` path.
 - **Fix (recommended, documented in audit but not yet applied)**: when `ifaces` is non-empty but blocklist is missing, trigger a re-fetch from `config.json` adblock sources.
 
@@ -51,7 +51,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 - **Symptom**: `Blocklist update failed: 404 Client Error: Not Found`.
 - **Root cause**: OISD moved/renamed their raw GitHub hosts files; presets in `consts.py` went stale.
 - **Debug**: `curl -I <url>` on each preset.
-- **Fix**: Replaced OISD presets with HaGeZi Light/Multi/Pro/Ultimate/TIF + Steven Black Unified in [backend/consts.py](backend/consts.py).
+- **Fix**: Replaced OISD presets with HaGeZi Light/Multi/Pro/Ultimate/TIF + Steven Black Unified in [backend/consts.py](../../backend/consts.py).
 
 #### "View Blocked Domains" endpoint hung on 140K-line file `ACTIVE`
 - **Symptom**: Clicking "View Blocked Domains" hung for 30+ seconds; counter read "0 domains".
@@ -65,7 +65,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 - **Symptom**: Amazon Prime Video on Chromecast (and any TCP flow with full-MTU segments through wg-tls) stalled mid-stream with `CURL error code: 18 / "end of response with N bytes missing"`. Netflix and Spotify (smaller chunks) worked. TLS handshakes completed; only large GETs failed.
 - **Root cause**: Proton's wg-tls re-encapsulates WireGuard inside TLS-over-TCP — overhead ~120B vs plain WG's ~60B. The `protonwg0` interface kept the kernel's default 1420 MTU, so full-size TCP segments black-holed inside the TLS outer connection. ICMP "Packet Too Big" doesn't survive Proton's TLS framing, so PMTUD never triggered. fw3's zone `mtu_fix='1'` rule (which uses `--clamp-mss-to-pmtu`) is useless here for the same reason.
 - **Debug**: From the Chromecast `adb shell ping -M do -s N 8.8.8.8`: passed at 1200, failed at 1400 — broken floor between. Logcat at Prime launch showed the Ignition bootloader (single-shot 11 MB GET) returning HTTP 200 then truncating mid-body.
-- **Fix**: Per-protocol MTU map in [backend/consts.py](backend/consts.py) (`PROTO_DEFAULT_MTU`: WG 1420 / wg-tcp 1380 / wg-tls 1320), persisted per-tunnel as `FVPN_MTU=N` in the `.env`. `start_proton_wg_tunnel` reads it and applies via `ip link set mtu` after bringing the link up; legacy envs fall back to the protocol default. `rebuild_mangle_rules` emits a deterministic fixed-MSS clamp (MTU − 40 v4 / − 60 v6, both directions, in/out) into `mangle_rules.sh` at `-I FORWARD 1` so it overrides fw3's PMTU clamp. Sysctl `net.ipv4.tcp_mtu_probing=1` persisted via `/etc/sysctl.d/99-fvpn.conf`. Override hook: `profile.options.mtu`. Don't go below 1280 — IPv6 minimum.
+- **Fix**: Per-protocol MTU map in [backend/consts.py](../../backend/consts.py) (`PROTO_DEFAULT_MTU`: WG 1420 / wg-tcp 1380 / wg-tls 1320), persisted per-tunnel as `FVPN_MTU=N` in the `.env`. `start_proton_wg_tunnel` reads it and applies via `ip link set mtu` after bringing the link up; legacy envs fall back to the protocol default. `rebuild_mangle_rules` emits a deterministic fixed-MSS clamp (MTU − 40 v4 / − 60 v6, both directions, in/out) into `mangle_rules.sh` at `-I FORWARD 1` so it overrides fw3's PMTU clamp. Sysctl `net.ipv4.tcp_mtu_probing=1` persisted via `/etc/sysctl.d/99-fvpn.conf`. Override hook: `profile.options.mtu`. Don't go below 1280 — IPv6 minimum.
 
 #### Self-cleaning iptables sweep silently dups when `--comment` has spaces `ACTIVE`
 - **Symptom**: After implementing the wg-tls MSS clamp above, every disconnect/reconnect added 2 more clamp rules per direction instead of replacing them. After a few cycles FORWARD had 6+ identical fvpn-mss rules per direction.
@@ -83,13 +83,13 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
   done)
   kill $pid
   ```
-  See `stop_proton_wg_tunnel` in [backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py](backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py#L314-L355).
+  See `stop_proton_wg_tunnel` in [backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py](../../backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py#L314-L355).
 
 #### Stale DNS REDIRECT to dead dnsmasq after disconnect `ACTIVE`
 - **Symptom**: Devices in a proton-wg group had no internet (not even DNS) after disconnecting the tunnel. DNS redirect rule sent queries to a port nothing was listening on.
 - **Root cause**: `rebuild_mangle_rules()` rebuilt from every `*.env` file including tunnels whose interface was DOWN. The per-tunnel dnsmasq was gone but the REDIRECT rule pointed at its old port.
 - **Debug**: `wg show`, `ip link show protonwg0` (missing), `iptables -t mangle -S ROUTE_POLICY` (TUNNEL303 still present), `iptables -t nat -S policy_redirect` (REDIRECT to port 2653 still active), `cat /etc/fvpn/protonwg/mangle_rules.sh`.
-- **Fix**: Added interface-UP check before including a tunnel in rebuild; explicit cleanup for `.env`-exists-but-iface-down tunnels; reordered `stop_proton_wg_tunnel` so rebuild happens BEFORE `firewall reload` ([backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py](backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py#L468-L535)).
+- **Fix**: Added interface-UP check before including a tunnel in rebuild; explicit cleanup for `.env`-exists-but-iface-down tunnels; reordered `stop_proton_wg_tunnel` so rebuild happens BEFORE `firewall reload` ([backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py](../../backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py#L468-L535)).
 
 #### Device assignments lost after firewall reload or reboot `ACTIVE` (design-critical)
 - **Symptom**: Proton-wg devices stopped routing through the tunnel after any firewall event until the app reactively rebuilt on the next SSE tick (~10s gap).
@@ -103,13 +103,13 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 
 #### Proton-wg profiles not marked ghost on fresh router `ACTIVE`
 - **Symptom**: On a fresh router, proton-wg profiles showed `health: red` but no `_ghost: true` flag. Clicking Connect ran `wg setconf` against a missing `.conf` and crashed with an SSH error instead of the friendly "No tunnel configured" message.
-- **Root cause**: [backend/modules/vpn_routing/application/profile_list_builder.py:200](backend/modules/vpn_routing/application/profile_list_builder.py#L200) unconditionally calls `matched_local_keys.add(key)` for all proton-wg profiles, skipping ghost detection.
+- **Root cause**: [backend/modules/vpn_routing/application/profile_list_builder.py:200](../../backend/modules/vpn_routing/application/profile_list_builder.py#L200) unconditionally calls `matched_local_keys.add(key)` for all proton-wg profiles, skipping ghost detection.
 - **Fix (documented, pending)**: Check `.conf` existence on the router (cheap via `RouterProtonWG.list_tunnel_confs()`) before marking matched; missing `.conf` falls through to ghost detection.
 
 #### Tunnel ID collision between kernel WG and proton-wg `ACTIVE`
 - **Symptom**: Two proton-wg tunnels ended up with the same tunnel_id.
 - **Root cause**: Early `_next_tunnel_id()` only scanned `route_policy` UCI sections. Proton-wg tunnels have no route_policy entry — they were invisible to the scan.
-- **Fix**: [backend/shared/router/coordination/tunnel_ids.py](backend/shared/router/coordination/tunnel_ids.py) now scans three sources: (1) `route_policy` UCI, (2) `ipset -n` matching `pwg_mac_|src_mac_`, (3) `FVPN_TUNNEL_ID=` in all `*.env` files.
+- **Fix**: [backend/shared/router/coordination/tunnel_ids.py](../../backend/shared/router/coordination/tunnel_ids.py) now scans three sources: (1) `route_policy` UCI, (2) `ipset -n` matching `pwg_mac_|src_mac_`, (3) `FVPN_TUNNEL_ID=` in all `*.env` files.
 
 #### 4.11 IP conflict check vs `protonwg0` — kernel WG stuck "connecting" `ACTIVE` (hard invariant)
 - **Symptom**: After the 4.9 → 4.11.0 upgrade, any kernel WG tunnel (`wgclientN`) (re)connected while a proton-wg tunnel was up stayed "connecting" forever and got no address.
@@ -137,7 +137,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 #### `uci del_list` requires exact-case MAC match `ACTIVE`
 - **Symptom**: `uci del_list` silently no-op'd when removing a device.
 - **Root cause**: UCI's `del_list` is a string-equality match. GL.iNet UI may store uppercase MAC, Flint VPN Manager stores lowercase. Our `del_list` with lowercase didn't match.
-- **Fix**: `RouterPolicy.from_mac_tokens()` preserves case; `set_device_vpn` / `remove_device_from_vpn` look up the exact stored token and use it in `del_list`. See [backend/modules/vpn_routing/adapters/outbound/router_policy.py:144-155](backend/modules/vpn_routing/adapters/outbound/router_policy.py#L144-L155) and [backend/modules/vpn_routing/adapters/outbound/router_assignments.py:277-330](backend/modules/vpn_routing/adapters/outbound/router_assignments.py#L277-L330).
+- **Fix**: `RouterPolicy.from_mac_tokens()` preserves case; `set_device_vpn` / `remove_device_from_vpn` look up the exact stored token and use it in `del_list`. See [backend/modules/vpn_routing/adapters/outbound/router_policy.py:144-155](../../backend/modules/vpn_routing/adapters/outbound/router_policy.py#L144-L155) and [backend/modules/vpn_routing/adapters/outbound/router_assignments.py:277-330](../../backend/modules/vpn_routing/adapters/outbound/router_assignments.py#L277-L330).
 
 #### `firewall restart` (not reload) corrupts WG handshakes `ACTIVE` (hard invariant)
 - **Symptom**: Running `/etc/init.d/firewall restart` dropped every WireGuard tunnel into `connecting` state.
@@ -154,13 +154,13 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 - **Root cause**: Cloudflare Bot Management. The login host runs a Turnstile managed challenge that fails from ProtonVPN exit IPs. Browser trace showed the Private Access Token endpoint `challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/pat/...` returning **401**, then the interactive challenge looping. Intermittent — it cleared on retry, which is why it reads as "sometimes works".
 - **Debug**: `curl` is useless here — Cloudflare 403s curl's TLS fingerprint even from direct WAN, so it can't distinguish an IP block from a bot block. Diagnose with a real browser (Playwright MCP) and read the network log.
 - **Non-causes ruled out**: adblock (`flint_search_blocked_domains miles-and-more` → 0 hits); `brunhild.challenges.cloudflare.com` → `ERR_NAME_NOT_RESOLVED` is benign — that host is deliberately **AAAA-only** (Cloudflare's IPv6 reachability probe) and always fails on IPv4-only paths.
-- **Fix**: `milesandmore` bypass preset ([backend/consts.py](backend/consts.py) `VPN_BYPASS_PRESETS["milesandmore"]`). **Domain rules only.** Cloudflare hands each zone its own anycast pair (`account` → `104.18.4.123/5.123`, `www` → `104.18.24.236/25.236`, `api` → `104.18.20.250/21.250`), so a domain rule puts only that zone's IPs in the bypass ipset — measured against 10 unrelated CF-fronted sites, none collided. A CIDR rule over `104.18.0.0/16` would sweep in every unrelated zone in the block.
+- **Fix**: `milesandmore` bypass preset ([backend/consts.py](../../backend/consts.py) `VPN_BYPASS_PRESETS["milesandmore"]`). **Domain rules only.** Cloudflare hands each zone its own anycast pair (`account` → `104.18.4.123/5.123`, `www` → `104.18.24.236/25.236`, `api` → `104.18.20.250/21.250`), so a domain rule puts only that zone's IPs in the bypass ipset — measured against 10 unrelated CF-fronted sites, none collided. A CIDR rule over `104.18.0.0/16` would sweep in every unrelated zone in the block.
 - **Why `challenges.cloudflare.com` is NOT in the preset**: it was in the first version, on the reasoning that the Turnstile widget must egress from the same IP as the page it protects. **That was never verified, and the cookie trail says it is not needed.** The `cf_clearance` cookie that actually unblocks the site is issued *same-origin*, by `account.miles-and-more.com/cdn-cgi/challenge-platform/` (reqs 46/57/61 in the trace, page ray `a3bdfd83187c0bdb`) — already covered by the `miles-and-more.com` rule. `challenges.cloudflare.com` serves the widget and its own telemetry under a *different* ray (`a3bdfd858c52be51`). The argument was also self-defeating: bypassing a host that nearly every Turnstile-protected site contacts would route *their* challenge traffic out the WAN while those sites stayed on the tunnel — inflicting the exact mismatch it claimed to prevent, network-wide. If M&M login still fails without it, fix it by narrowing the exception's scope, not by widening the domain list.
 - **Login flow hosts** (from the browser trace): `account.miles-and-more.com` (OAuth login + MFA), `www.miles-and-more.com` (`redirect_uri`), `api.miles-and-more.com`, `consent.msp.miles-and-more.com` (`target_url`), `www.lufthansa.com` (design-system CSS/JS), `challenges.cloudflare.com`. A single `ipset=/miles-and-more.com/` covers the domain and all subdomains.
 
 #### LoL chat still broken despite CIDR + domain rules `ACTIVE`
 - **Symptom**: League of Legends game worked but chat didn't. `chat.euw1.lol.riotgames.com` resolved to a Cloudflare IP (`172.65.223.136`) not on Riot's AS6507. ProtonVPN DNS returned NXDOMAIN for some Riot chat subdomains.
-- **Fix**: LoL preset ([backend/consts.py](backend/consts.py) `VPN_BYPASS_PRESETS["lol"]`) got a third OR-block: `port 5222:5223 TCP` (XMPP chat). This bypasses the standard XMPP ports without tying to unstable Cloudflare ranges.
+- **Fix**: LoL preset ([backend/consts.py](../../backend/consts.py) `VPN_BYPASS_PRESETS["lol"]`) got a third OR-block: `port 5222:5223 TCP` (XMPP chat). This bypasses the standard XMPP ports without tying to unstable Cloudflare ranges.
 
 #### LoL preset CIDR `/17` was wrong aggregation `ACTIVE`
 - **Symptom**: Preset covered 32K IPs under `104.160.128.0/17` when only the `/19` (8K) was Riot-owned — would bypass non-Riot traffic.
@@ -185,13 +185,13 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 #### Single `src='lan' dest='wan'` REJECT missed all custom zones `OBSOLETE`
 - **Symptom**: Devices assigned to a no-internet group on the custom `fvpn_iot` zone still had full internet.
 - **Root cause**: The fw3 REJECT rule targeted only zone `lan`. Devices on `guest`, `fvpn_iot`, etc. were never matched.
-- **Why obsolete**: Rewritten to a single FORWARD-chain rule matching all zones via ipset + WAN output device. See `_SCRIPT_CONTENT` in [backend/modules/vpn_routing/adapters/outbound/noint_sync.py](backend/modules/vpn_routing/adapters/outbound/noint_sync.py#L42-L73).
+- **Why obsolete**: Rewritten to a single FORWARD-chain rule matching all zones via ipset + WAN output device. See `_SCRIPT_CONTENT` in [backend/modules/vpn_routing/adapters/outbound/noint_sync.py](../../backend/modules/vpn_routing/adapters/outbound/noint_sync.py#L42-L73).
 
 #### fw3 silently ignored `hash:mac` UCI ipset `OBSOLETE`
 - **Symptom**: UCI had `firewall.fvpn_noint_macs=ipset` with `match='mac'` but `iptables -L FVPN_NOINT` reported "No chain/target/match by that name" after firewall reload.
 - **Root cause**: fw3 2021-03-23 on OpenWrt 21.02 doesn't support `hash:mac` ipsets defined via UCI — emits `Warning: Section '…' has an invalid combination of storage method and matches` and drops rules referencing it.
 - **Debug**: `/etc/init.d/firewall reload 2>&1` surfaced the warning.
-- **Why obsolete**: We abandoned UCI-driven ipset definitions for `hash:mac`. Current code creates ipsets directly inside the firewall include script ([backend/modules/vpn_routing/adapters/outbound/noint_sync.py](backend/modules/vpn_routing/adapters/outbound/noint_sync.py#L42-L73)).
+- **Why obsolete**: We abandoned UCI-driven ipset definitions for `hash:mac`. Current code creates ipsets directly inside the firewall include script ([backend/modules/vpn_routing/adapters/outbound/noint_sync.py](../../backend/modules/vpn_routing/adapters/outbound/noint_sync.py#L42-L73)).
 - **Lesson (still active)**: **If a firewall rule silently doesn't work, always run `firewall reload 2>&1` and read the warnings** — fw3 is extremely quiet about invalid configs.
 
 #### Include deployed but rule never activated on first unlock `ACTIVE`
@@ -204,7 +204,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 #### Device exceptions don't cover multicast (mDNS, SSDP) `ACTIVE`
 - **Symptom**: Scanner/printer on one network not discoverable from another network even with "both directions" exception.
 - **Root cause**: Device exceptions are iptables ACCEPT rules for unicast. mDNS/SSDP need a reflector to bridge broadcast domains.
-- **Fix**: Enabled avahi reflector (`enable-reflector=yes`), restricted to bridge interfaces via `allow-interfaces=br-lan,br-guest,…`, added `Allow-mDNS-<zone>` firewall rules for zones with `input=REJECT`. `RouterFirewall.setup_mdns_for_networks` ([backend/modules/vpn_routing/adapters/outbound/router_firewall.py:167-253](backend/modules/vpn_routing/adapters/outbound/router_firewall.py#L167-L253)).
+- **Fix**: Enabled avahi reflector (`enable-reflector=yes`), restricted to bridge interfaces via `allow-interfaces=br-lan,br-guest,…`, added `Allow-mDNS-<zone>` firewall rules for zones with `input=REJECT`. `RouterFirewall.setup_mdns_for_networks` ([backend/modules/vpn_routing/adapters/outbound/router_firewall.py:167-253](../../backend/modules/vpn_routing/adapters/outbound/router_firewall.py#L167-L253)).
 - **Caveat**: WSD (Windows) printers won't appear via mDNS regardless.
 
 #### Avahi reflector seeing duplicate packets `ACTIVE`
@@ -216,13 +216,13 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 - **Symptom**: Pantum printer on static IP `192.168.10.225` was in ARP and had exceptions defined, but never appeared in the network device list.
 - **Root cause**: `LanAccessService.get_network_devices()` iterated `/tmp/dhcp.leases` only; static IPs without DHCP leases were invisible.
 - **Debug**: `cat /tmp/dhcp.leases` (no entry), `ip neigh show | grep <ip>` (REACHABLE).
-- **Fix**: Supplement DHCP leases with ARP table entries in `domain/networks.py::devices_in` ([backend/modules/lan_access/domain/networks.py](backend/modules/lan_access/domain/networks.py)).
+- **Fix**: Supplement DHCP leases with ARP table entries in `domain/networks.py::devices_in` ([backend/modules/lan_access/domain/networks.py](../../backend/modules/lan_access/domain/networks.py)).
 
 #### Cross-bridge LAN exception silently drops reply traffic `ACTIVE` (hard invariant)
 - **Symptom**: Added a "both directions" device exception for `192.168.8.0/24 ↔ 192.168.10.225` (Pantum printer in IoT Offline). mDNS discovery worked, forward direction worked (Surface ICMP echo reached the printer), but every reply was lost. `iptables -L FORWARD -v` showed `fvpn_lan_exc` chain accepted the request but reply counters were 0; `tcpdump` on the router showed `192.168.10.1 > 192.168.10.225: ICMP 192.168.8.209 port unreachable` for every reply.
 - **Root cause**: vpn-client installs `ip rule priority 100 from all fwmark 0x8000/0xf000 lookup 1008`, and table 1008 is just `default via <gw> dev eth1`. The `TUNNEL100_ROUTE_POLICY` "last sort default policy" stamps mark `0x8000` on any packet without a tunnel mark — which includes every device in a `no_internet` group (the printer's MAC is in `fvpn_noint_macs`, no other tunnel matches it). So reply packets from the printer to the Trusted subnet got fwmark-routed via WAN, where `FVPN_NOINT` immediately rejected them with `icmp-port-unreachable` (`out eth1` + src MAC in `fvpn_noint_macs`). Forward direction worked because the originator was in `Trusted` (mark `0x2000`), and rule 800 `lookup 9910 suppress_prefixlength 0` won for specific-prefix LAN destinations. The Flint LAN exception only patches the FORWARD filter chain — it does NOT override policy routing — so the exception alone is half-broken.
 - **Debug**: `iptables -L FVPN_NOINT -v` showed counts climbing on every ping reply; `ip rule show` exposed the priority-100 fwmark rule before priority-800 LAN lookup; `ip route get 192.168.8.209 from 192.168.10.225 iif br-fvpn_iot mark 0x8000` returned `via 10.0.1.1 dev eth1 table 1008`.
-- **Fix**: Install priority-50 ip rules for every LAN subnet so any traffic destined to a LAN always uses table 9910 regardless of fwmark. Applied at runtime by `RouterLanAccess._apply_lan_route_rules_runtime` and persisted via the fw3 include `/etc/fvpn/lan_access_rules.sh` so they're re-installed on every `firewall reload` and on boot. See class-level comment block in [backend/modules/lan_access/adapters/outbound/router_lan_access.py](backend/modules/lan_access/adapters/outbound/router_lan_access.py).
+- **Fix**: Install priority-50 ip rules for every LAN subnet so any traffic destined to a LAN always uses table 9910 regardless of fwmark. Applied at runtime by `RouterLanAccess._apply_lan_route_rules_runtime` and persisted via the fw3 include `/etc/fvpn/lan_access_rules.sh` so they're re-installed on every `firewall reload` and on boot. See class-level comment block in [backend/modules/lan_access/adapters/outbound/router_lan_access.py](../../backend/modules/lan_access/adapters/outbound/router_lan_access.py).
 - **Caveat**: `ip rule add` doesn't deduplicate — if added twice you end up with two identical rules. The script uses `while ip rule del priority 50 to <subnet>; do :; done` then `ip rule add` to stay idempotent across firewall reloads.
 
 #### ChromeCast no internet — locally-emitted DNS replies leaked to WAN `ACTIVE` (hard invariant)
@@ -260,7 +260,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 #### Global mark ACCEPT bypassed zone isolation `ACTIVE` (hard invariant)
 - **Symptom**: No user report. It turned up while tracing the bug above. Any device in a VPN group could reach other LAN zones (for example IoT → `lan`) even with no zone forwarding or device exception between them.
 - **Root cause**: The old workaround for custom zones missing their VPN forwardings was `iptables -I forwarding_rule -m mark ! --mark 0x0/0xf000 -j ACCEPT`. VPN-grouped devices are marked in `ROUTE_POLICY` whatever the destination. The priority-50 LAN rules then route LAN-destined packets to the other bridge, and `forwarding_rule` accepted them before fw3's zone chains could reject them.
-- **Fix**: The accepts are now scoped to VPN egress: `-o wgclient+`, `-o ovpnclient+`, `-o protonwg+`, `-o fvsv+` (split VPN veths), built by `vpn_egress_accept_rules()` in `lan_access.py`. `lan_access_rules.sh` deletes the legacy unscoped rule in a loop on every run, and so does `apply_device_exceptions` at runtime. Real cross-zone access still goes only through fw3 forwardings and `fvpn_lan_exc`.
+- **Fix**: The accepts are now scoped to VPN egress: `-o wgclient+`, `-o ovpnclient+`, `-o protonwg+`, `-o fvsv+` (split VPN veths), built by `vpn_egress_accept_rules()` in `lan_access.py` (now `backend/modules/lan_access/adapters/outbound/router_lan_access.py`). `lan_access_rules.sh` deletes the legacy unscoped rule in a loop on every run, and so does `apply_device_exceptions` at runtime. Real cross-zone access still goes only through fw3 forwardings and `fvpn_lan_exc`.
 
 #### `rmmod mt_wifi` panics the router on firmware 4.11 `ACTIVE` (hard invariant)
 - **Symptom**: 2026-11-18, right after upgrading to 4.11.0. Creating the Work network ran the app's WiFi driver reload (`wifi down; rmmod mtk_warp_proxy; rmmod mt_wifi; …`). The router panicked and rebooted (`kernel.panic=3`). The UCI commit for the new network was lost because it hadn't been flushed to flash yet.
@@ -271,12 +271,12 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 #### fw3 silently ignores zones with names > 11 chars `ACTIVE` (hard invariant)
 - **Symptom**: Newly-created zone had no firewall rules, no NAT; no error anywhere.
 - **Root cause**: fw3 silently ignores zones where `name` exceeds 11 characters.
-- **Fix**: Flint VPN Manager uses `fvpn_` (5) + zone_id (≤6). `LanAccessService.create_network()` in `domain/networks.py::new_zone_id` ([backend/modules/lan_access/domain/networks.py](backend/modules/lan_access/domain/networks.py)) truncates and handles collisions.
+- **Fix**: Flint VPN Manager uses `fvpn_` (5) + zone_id (≤6). `LanAccessService.create_network()` in `domain/networks.py::new_zone_id` ([backend/modules/lan_access/domain/networks.py](../../backend/modules/lan_access/domain/networks.py)) truncates and handles collisions.
 
 #### MediaTek `mt_wifi` driver doesn't reload `BssidNum` from `.dat` files `ACTIVE` (hard invariant)
 - **Symptom**: After editing `/etc/wireless/mediatek/mt7986-ax6000.dbdc.b*.dat`, `wifi reload` didn't create new `ra<N>`/`rax<N>` interfaces.
 - **Root cause**: `mt_wifi` reads `BssidNum` only at module load time. `wifi reload` and `wifi down/up` don't re-load the module.
-- **Fix**: Full driver cycle — `wifi down → rmmod mtk_warp_proxy → rmmod mt_wifi → insmod mt_wifi → insmod mtk_warp_proxy → wifi up → firewall reload`. ~15s WiFi outage for ALL clients on ALL bands. Must run detached (`&`) over SSH because the WiFi drop kills the SSH session. [backend/modules/lan_access/adapters/outbound/router_lan_access.py](backend/modules/lan_access/adapters/outbound/router_lan_access.py). **Firmware < 4.11 only**: on 4.11+ the module unload panics the router, so it's `sync` + reboot instead (see "`rmmod mt_wifi` panics the router on firmware 4.11").
+- **Fix**: Full driver cycle — `wifi down → rmmod mtk_warp_proxy → rmmod mt_wifi → insmod mt_wifi → insmod mtk_warp_proxy → wifi up → firewall reload`. ~15s WiFi outage for ALL clients on ALL bands. Must run detached (`&`) over SSH because the WiFi drop kills the SSH session. [backend/modules/lan_access/adapters/outbound/router_lan_access.py](../../backend/modules/lan_access/adapters/outbound/router_lan_access.py). **Firmware < 4.11 only**: on 4.11+ the module unload panics the router, so it's `sync` + reboot instead (see "`rmmod mt_wifi` panics the router on firmware 4.11").
 
 #### E2E tests flaky on LAN access — SSH contention `ACTIVE`
 - **Symptom**: Random LAN access E2E tests failed intermittently.
@@ -293,7 +293,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 #### Custom networks IPv4-only even with router IPv6 enabled `ACTIVE`
 - **Symptom**: IoT network had only a `fe80::` link-local — no DHCPv6, no RA, no global prefix.
 - **Root cause**: `create_network()` didn't set IPv6 UCI fields for new networks.
-- **Fix**: `create_network()` now includes `ip6assign='64'`, `ip6hint=<next>`, `ip6ifaceid='::1'`, `dhcp.<net>.dhcpv6='server'`, `dhcp.<net>.ra='server'`. Plus a separate `set_ipv6()` method for per-network toggling. See [backend/modules/lan_access/adapters/outbound/router_lan_access.py](backend/modules/lan_access/adapters/outbound/router_lan_access.py).
+- **Fix**: `create_network()` now includes `ip6assign='64'`, `ip6hint=<next>`, `ip6ifaceid='::1'`, `dhcp.<net>.dhcpv6='server'`, `dhcp.<net>.ra='server'`. Plus a separate `set_ipv6()` method for per-network toggling. See [backend/modules/lan_access/adapters/outbound/router_lan_access.py](../../backend/modules/lan_access/adapters/outbound/router_lan_access.py).
 
 #### IPv6 leaks past VPN tunnels `ACTIVE`
 - **Symptom**: VPN-assigned devices could leak real IPv6 addresses despite kill switch.
@@ -304,7 +304,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 #### sysctl IPv6 disable doesn't survive reboot `ACTIVE`
 - **Symptom**: Disable IPv6 via Settings → reboot → IPv6 came back.
 - **Root cause**: `disable_ipv6_router()` only called `sysctl -w` (in-memory) without removing `/etc/sysctl.d/99-fvpn-ipv6.conf`.
-- **Fix**: Also delete the persistence file + set `network.wan6.disabled='1'`. Both enable and disable paths idempotent ([backend/modules/vpn_routing/adapters/outbound/router_firewall.py](backend/modules/vpn_routing/adapters/outbound/router_firewall.py#L63-L125)).
+- **Fix**: Also delete the persistence file + set `network.wan6.disabled='1'`. Both enable and disable paths idempotent ([backend/modules/vpn_routing/adapters/outbound/router_firewall.py](../../backend/modules/vpn_routing/adapters/outbound/router_firewall.py#L63-L125)).
 
 #### IPv6 filter off by default in ServerPicker `ACTIVE`
 - **Symptom**: Opening ServerPicker, IPv6 filter chip was OFF even though global IPv6 was on.
@@ -315,7 +315,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 
 #### Phantom MAC from WAN-side ISP gateway `ACTIVE`
 - **Symptom**: `02:00:00:00:00:01` appeared as an online device; router's own UI didn't show it.
-- **Root cause**: ARP/NDP parser in [backend/modules/devices/adapters/outbound/router_devices.py](backend/modules/devices/adapters/outbound/router_devices.py) (then `modules/vpn_routing/adapters/outbound/router_assignments.py`) included neighbours from all interfaces, picking up the ISP modem on WAN (`eth1`, `10.0.1.1`).
+- **Root cause**: ARP/NDP parser in [backend/modules/devices/adapters/outbound/router_devices.py](../../backend/modules/devices/adapters/outbound/router_devices.py) (then `modules/vpn_routing/adapters/outbound/router_assignments.py`) included neighbours from all interfaces, picking up the ISP modem on WAN (`eth1`, `10.0.1.1`).
 - **Debug**: `ip neigh show` revealed the WAN-side entry.
 - **Fix**: `if not dev.startswith("br-"): continue` filter in both the IPv4 ARP parser and IPv6 NDP parser.
 
@@ -338,7 +338,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 - **Symptom**: Every offline device showed "Offline (never)" in the dashboard.
 - **Root cause**: `DeviceService.build_devices_live()` (now `modules/devices/domain/devices.compose`) hardcoded `d["last_seen"] = None` — legacy field, not tracked.
 - **Debug**: `ubus call gl-clients list` exposes `online_time` (unix ts).
-- **Fix**: Extract `online_time` in `get_client_details()` (now [backend/modules/devices/adapters/outbound/router_devices.py](backend/modules/devices/adapters/outbound/router_devices.py)); convert to ISO in device_service; frontend hides "Offline (never)" when `last_seen` is falsy.
+- **Fix**: Extract `online_time` in `get_client_details()` (now [backend/modules/devices/adapters/outbound/router_devices.py](../../backend/modules/devices/adapters/outbound/router_devices.py)); convert to ISO in device_service (now `modules/devices/domain/devices.py`); frontend hides "Offline (never)" when `last_seen` is falsy.
 
 #### DeviceModal form reset while typing `ACTIVE`
 - **Symptom**: Form fields got wiped if user took too long editing a device name.
@@ -354,7 +354,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 #### 33,457 MagicMock lines in `logs/app.log` `ACTIVE` (test hygiene)
 - **Symptom**: `grep -c MagicMock logs/app.log` → 33,457. Entries like `Backup to router failed: Object of type MagicMock is not JSON serializable` interleaved with real log lines.
 - **Root cause**: Three concurrent test-isolation bugs:
-  1. `_save_callback` module-level global in [backend/shared/persistence/profile_store.py](backend/shared/persistence/profile_store.py) never reset between tests.
+  1. `_save_callback` module-level global in [backend/shared/persistence/profile_store.py](../../backend/shared/persistence/profile_store.py) never reset between tests.
   2. Five `@patch("services.vpn_service.noint_sync.sync_noint_to_router")` in tests didn't set `.return_value`; the default truthy MagicMock triggered log branches with MagicMock values.
   3. `backend/app.py` attaches `FileHandler`s to `logs/app.log`, `logs/error.log`, `logs/access.log` at module import, so tests' logs went into production files.
 - **Fix**:
@@ -372,7 +372,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 
 #### Pre-existing WG-limit failure from real `profile_store.json` leaking into tests `ACTIVE`
 - **Symptom**: `test_create_vpn_no_server_id` failed with `LimitExceededError: Cannot create more than 5 WireGuard UDP groups` from a clean start.
-- **Root cause**: `_count_protocol_slots()` in [backend/modules/vpn_routing/application/protocol_limits.py:36](backend/modules/vpn_routing/application/protocol_limits.py#L36) reads `ps.get_profiles()`, which at test time held 5 kernel WG profiles from the developer's real store.
+- **Root cause**: `_count_protocol_slots()` in [backend/modules/vpn_routing/application/protocol_limits.py:36](../../backend/modules/vpn_routing/application/protocol_limits.py#L36) reads `ps.get_profiles()`, which at test time held 5 kernel WG profiles from the developer's real store.
 - **Fix (partial)**: `tmp_data_dir` fixture in `tests/conftest.py` patches `ps.DATA_DIR`/`ps.STORE_FILE` to a `tmp_path`.
 
 #### Flask never binds port 5000 because of blocklist upload `ACTIVE`
@@ -398,7 +398,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 #### Stale router rules orphaned with no local profile `ACTIVE`
 - **Symptom**: Ghost rules `fvpn_rule_9001..9007` shown in dashboard, `DELETE /api/profiles/{id}` returned 404; they consumed WG slots.
 - **Root cause**: E2E runs crashed before cleanup. Standard delete requires a matching local profile; orphan rules stayed on the router.
-- **Fix**: Manual cleanup — delete `route_policy.fvpn_rule_*` UCI sections, `vpn-client restart`. Longer-term, `profile_healer.py` self-heals anonymous sections but can't infer missing local metadata.
+- **Fix**: Manual cleanup — delete `route_policy.fvpn_rule_*` UCI sections, `vpn-client restart`. Longer-term, `profile_healer.py` (`backend/modules/vpn_routing/application/profile_healer.py`) self-heals anonymous sections but can't infer missing local metadata.
 
 #### E2E `unlock.spec.ts` requires app to start locked `ACTIVE`
 - **Symptom**: `[unlock] shows unlock screen with correct elements` failed; 100 dependent tests didn't run.
@@ -424,7 +424,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 #### REDIRECT-based adblock + avahi port collision `OBSOLETE`
 - **Symptom**: Blocking dnsmasq was set to listen on 5353 (mDNS port); avahi already owned it. dnsmasq never started; REDIRECT rules sent DNS to a dead port; internet died.
 - **Root cause**: `ADBLOCK_PORT=5353` collision with avahi.
-- **Why obsolete**: The entire REDIRECT-based adblock subsystem was replaced with per-tunnel `addn-hosts` snippets injected into each dnsmasq instance's conf-dir. No separate blocking dnsmasq, no REDIRECT, no port conflict. `_cleanup_old_redirect_infra()` in [backend/modules/dns_filtering/adapters/outbound/router_adblock.py](backend/modules/dns_filtering/adapters/outbound/router_adblock.py) migrates any leftover legacy state on first sync.
+- **Why obsolete**: The entire REDIRECT-based adblock subsystem was replaced with per-tunnel `addn-hosts` snippets injected into each dnsmasq instance's conf-dir. No separate blocking dnsmasq, no REDIRECT, no port conflict. `_cleanup_old_redirect_infra()` in [backend/modules/dns_filtering/adapters/outbound/router_adblock.py](../../backend/modules/dns_filtering/adapters/outbound/router_adblock.py) migrates any leftover legacy state on first sync.
 - **Lesson (still active)**: **Anything binding to a port on OpenWrt: check `netstat -tlnup | grep <port>` first.** Common inhabitants: 53 (dnsmasq), 5353 (avahi), 67/68 (dnsmasq DHCP), 80/443 (uhttpd).
 
 #### Adblock dnsmasq not answering UDP on `0.0.0.0` `OBSOLETE`

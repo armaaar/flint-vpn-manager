@@ -1,145 +1,231 @@
 # Backend Modules
 
-Detailed descriptions of the legacy Python modules (files) in the backend. For the package layout and dependency graph, see [backend-structure.md](backend-structure.md).
+One section per bounded-context module (`backend/modules/<name>/`) plus the
+shared kernel. For package layout, import contracts, the composition root
+and how modules talk, see [backend-structure.md](backend-structure.md). Each
+module's rules live in its own `CLAUDE.md` (linked below) — this page is the
+map, not a copy of those rules.
 
-Bounded-context **modules** (`backend/modules/<name>/`) are documented in
-their own `CLAUDE.md` and internals doc. Today: `activity` →
-[activity-internals.md](activity-internals.md), `vpn_bypass`, `lan_access`, `dns_filtering`, `split_vpn` →
-[split-vpn-internals.md](split-vpn-internals.md)
-(their `CLAUDE.md`). Shared kernel
-(`backend/shared/`) → [backend/shared/CLAUDE.md](../../backend/shared/CLAUDE.md).
+Every module implements the `shared.module.Module` protocol in `module.py`:
+`name`, `blueprint()`, `on_unlock(ctx: UnlockContext)`, `on_lock()`. Most
+also expose `service()` — the unlocked session's application service, or
+`None` while locked. Paths below are relative to `backend/modules/<name>/`.
 
-### `bootstrap.py` — composition root + app factory
-`create_app()` configures logging, registers the legacy blueprints and every
-module (`build_modules()`: blueprint + `on_unlock(ctx)` / `on_lock()` hooks run
-by the registry), and serves the static frontend. `start_sops_auto_unlock()`
-unlocks from SOPS at startup. `app.py` is only the entry point.
+## Top level
 
-## Top-Level Modules
-
-### `app.py` — Flask REST API + SSE
-Main server. Thin routing layer that delegates to `VPNService`. All API endpoints, SSE stream. Backup-to-router and auto-restore-on-unlock helpers. Runtime state (router, proton, service instances) lives in `service_registry.py`.
-
-### `service_registry.py` — Runtime service singleton lifecycle
-Holds `ProtonAPI`, `RouterAPI`, and `VPNService` instances plus the `session_unlocked` flag. Lazy-init for router and proton; explicit `reset()` on lock. Tests patch `registry.*` fields instead of module-level globals.
-
-### `consts.py` — Shared constants
-`PROFILE_TYPES`, `LAN_STATES`, `PROTOCOLS`, `ADBLOCK_*` — used across modules to avoid magic strings.
-
-### `mcp_server/` — MCP server for Claude AI integration
-Exposes the Flint VPN Manager REST API as 52 MCP tools so a Claude session with no project context can manage the local network. Uses `FastMCP` (from the `mcp` SDK) with stdio transport. The server is a thin HTTP client that calls `localhost:5000` — no direct service imports. Tool modules: session, groups, tunnels, servers, devices, settings, logs, plus each module's `adapters/inbound/mcp_tools.py` (activity, vpn_bypass, lan_access, dns_filtering, split_vpn).
+- **`backend/app.py`** — entry point: `app = bootstrap.create_app()`; under
+  `__main__` starts SOPS auto-unlock and `app.run(:5000)`.
+- **`backend/bootstrap.py`** — composition root: `configure_logging()`,
+  `build_modules()` (constructs and wires every module, defines unlock
+  order), `create_app()`, `start_sops_auto_unlock()`.
+- **`backend/consts.py`** — profile types (`PROFILE_TYPE_*`), protocols (`PROTO_*`), health states (`HEALTH_*`),
+  `PROTO_DEFAULT_MTU` — importable from anywhere.
+- **`backend/mcp_server/`** — a separate stdio process (FastMCP).
+  `server.py` registers each module's `adapters/inbound/mcp_tools.register(mcp, api)`;
+  `api_client.py` (`FlintAPI`) calls the REST API on `localhost:5000`. It
+  never imports services (`.importlinter` `mcp-tools-only`). Tool catalog:
+  [../mcp-server.md](../mcp-server.md).
 
 ---
 
-## `router/` — Router Communication
+## `system` — the app shell
 
-### `modules/vpn_routing/adapters/outbound/router_api.py` — SSH transport + facade hub
-SSH transport (Paramiko + key auth, connect/exec/write_file/read_file) plus lazy-loaded properties for two layers: **tool layer** (`uci`, `ipset_tool`, `iptables`, `iproute`, `service_ctl`) and **feature layer** (`policy`, `tunnel`, `firewall`, `devices`, `wireguard`, `openvpn`, `proton_wg`, `lan_access` → the lan_access module's adapter). ~270 lines — pure hub, no business logic.
+Rules: [backend/modules/system/CLAUDE.md](../../backend/modules/system/CLAUDE.md)
 
-### `modules/vpn_routing/adapters/outbound/router_types.py` — TypedDicts for router data
-`WgRouterInfo`, `OvpnRouterInfo`, `ProtonWgRouterInfo`, `TunnelStatus`, `DhcpLease`, `FlintVpnRule`. Provides IDE autocompletion and type safety for the dicts returned by facades.
+Owns setup, unlock/lock, router change, SOPS auto-unlock, general settings,
+Proton/master-password credentials and the log viewer. Owns no router
+feature — it **drives** every other module's `on_unlock`/`on_lock` through
+the `ModuleLifecycle` port (`module.Modules`, filled by `bootstrap.py` in
+unlock order; one module failing never blocks the others).
 
-### `shared/router/coordination/tunnel_ids.py` — Shared tunnel ID allocator (aliased as `shared/router/coordination/tunnel_ids.py`)
-`next_tunnel_id(ssh)` scans route_policy, ipsets, and proton-wg `.env` files to find the next unused ID (300-399). Used by RouterWireguard, RouterOpenvpn, and RouterProtonWG.
+| File | What |
+|---|---|
+| `domain/rules.py` | setup fields, master-password rule, safe log names, default router IP |
+| `application/session.py` | `SessionService` — one RLock around `setup` / `unlock` / `lock` / `restart_for_new_router` / `auto_unlock`; holds the decrypted secrets and the session's `RouterAPI` (built lazily by the `RouterFactory`) |
+| `application/settings.py` | `SettingsService` — saves `config.json`, restarts the session on `router_ip` change, publishes `SettingsChanged` |
+| `application/logs.py` | `LogsService` — list / tail / clear `logs/*.log` |
+| `adapters/outbound/secret_store.py` | `SecretsManagerStore` over `shared/persistence/secrets_manager.py`; `sops_master_password` |
+| `adapters/outbound/log_files.py` | `DirLogFiles` |
+| `adapters/inbound/http.py` | `/api/status`, `/api/setup`, `/api/unlock`, `/api/lock`, `/api/settings*`, `/api/logs*` |
+| `adapters/inbound/mcp_session.py`, `mcp_settings.py`, `mcp_logs.py` | MCP tools (`mcp_tools.py` registers them) |
 
-### `modules/vpn_routing/adapters/outbound/ipset_ops.py` — Centralized proton-wg ipset operations
-All proton-wg MAC-based ipset mutations: `ensure_mac_set()`, `add_mac()`, `list_members()`, `ensure_and_add()`. Also owns `reconcile_proton_wg_members()` (lightweight re-add after vpn-client restart) and `reconcile_proton_wg_full()` (full ipset creation + member population + mangle rule rebuild on app unlock). Delegates to `router.ipset_tool` for actual ipset commands.
+- **Public API**: `SystemModule.session()` → `SessionService` (used by
+  `bootstrap.start_sops_auto_unlock`).
+- **Events**: publishes `SettingsChanged(changes)`.
 
-### `modules/vpn_routing/adapters/outbound/noint_sync.py` — NoInternet WAN block enforcement
-Manages the `fvpn_noint_ips` ipset + firewall rule that blocks WAN access for NoInternet groups. Key functions: `sync_noint_to_router()`, `wipe_noint()`. Uses `router.ipset_tool` and `router.uci` for commands.
+## `devices` — live device list, labels, reserved IPs
 
-### `router/tools/` — Low-level CLI tool wrappers
+Rules: [backend/modules/devices/CLAUDE.md](../../backend/modules/devices/CLAUDE.md)
 
-Package of typed wrappers around the router's CLI tools. Each class takes an SSH executor and produces properly quoted, idempotent shell commands.
+Who is on the LAN, read live from the router (never cached on disk).
+Assigning a device to a group is **vpn_routing**, not this module.
 
-- **`uci.py`** — `Uci` class: get/set/delete/commit/show/batch/add_list/del_list/reorder/rename + `parse_show()` for output parsing, `batch_set()` for atomic multi-field ops, `batch_sections()` for structured batch creation, `ensure_firewall_include()` for idempotent script registration. All values are properly escaped via `_quote()`.
-- **`ipset.py`** — `Ipset` class: create/add/remove/members/flush/destroy/list_names/membership_batch. Consistent `-exist` flags and `2>/dev/null || true` error suppression.
-- **`iptables.py`** — `Iptables` class: ensure_chain/flush_chain/delete_chain/append/insert_if_absent/remove_rule/list_rules. Encapsulates the `-C || -I` idempotent insertion pattern.
-- **`iproute.py`** — `Iproute` class: link_exists/link_delete/link_set_up/addr_add/route_add/route_add_blackhole/route_flush_table/rule_add/rule_del/neigh_show.
-- **`service_ctl.py`** — `ServiceCtl` class: reload/restart/start/stop/enable/disable + wifi_reload/wifi_up/wifi_down.
-- **`wg_show.py`** — `parse_handshake_age()` and `parse_transfer()`. Shared WireGuard stats parsing used by both RouterTunnel and RouterProtonWG.
+| File | What |
+|---|---|
+| `domain/devices.py` | `compose(...)` — merges leases, gl-clients, NDP, static leases, assignments and the IP → network map into one record per MAC; MAC/IPv4 validation |
+| `application/service.py` | `DevicesService` — `list_devices` (5s cache), `set_label`, `reserve_ip`, `release_ip`, raw reads `get_dhcp_leases` / `get_client_details` / `get_arp_entries` |
+| `adapters/outbound/router_devices.py` | `RouterDeviceInventory(uci, iproute, service_ctl, ssh)` — leases, gl-clients + ARP + iwinfo, NDP, `fvpn_<mac>` static leases, gl-client alias/class labels |
+| `adapters/outbound/peers.py` | `LanNetworks` → lan_access service |
+| `adapters/inbound/http.py`, `mcp_tools.py` | device list / label / reserved-IP endpoints and tools |
 
-### `router/facades/` — Feature facades
+- **Public API**: `DevicesModule.service()` → `DevicesService` (read by
+  vpn_routing's tracker and SSE stream, lan_access, activity);
+  `build_router_adapter(router)`.
+- **Peers in**: `assignments=vpn.device_assignments`, `lan_service`.
+- **Events**: consumes `AssignmentChanged`, `GroupDeleted` (cache invalidation).
 
-One facade per router subsystem. Each receives its tool dependencies via constructor injection.
+## `vpn_routing` — groups, tunnels, device → group assignment
 
-- **`policy.py`** — `RouterPolicy(uci, ssh)`: Route policy rules (`get_flint_vpn_rules`, `reorder_vpn_rules`, `heal_anonymous_rule_section`), kill switch (`set/get_kill_switch`), profile naming (`get_profile_name`, `rename_profile`), MAC token parsing (`from_mac_tokens`), active interfaces.
-- **`tunnel.py`** — `RouterTunnel(uci, service_ctl, ssh)`: `bring_tunnel_up/down` (enables/disables route policy rule + vpn-client restart), `get_rule_interface`, `get_tunnel_status/health` (green/amber/red/connecting based on WG handshake age or OVPN interface state).
-- **`firewall.py`** — `RouterFirewall(uci, ipset, service_ctl, ssh)`: `fvpn_uci_apply` (UCI batch + firewall reload), `fvpn_ipset_membership/create/destroy`, `setup_mdns_for_networks` (avahi reflector + allow-interfaces + per-zone mDNS firewall rules for cross-network device discovery).
-- **`devices.py`** — `RouterDevices(uci, ipset, iproute, service_ctl, policy, ssh)`: device-to-VPN assignment (`set_device_vpn`, `remove_device_from_vpn/all_vpn`, `sync_kernel_dns_marks`). Discovery reads (`get_dhcp_leases`, `get_arp_entries`, `get_client_details`) delegate to the devices module's `RouterDeviceInventory` (`modules/devices/adapters/outbound/router_devices.py`), which also owns static leases, NDP and gl-client labels.
-- **`wireguard.py`** — `RouterWireguard(uci, service_ctl, alloc_tunnel_id, ssh)`: Kernel WG peer creation (`upload_wireguard_config`), live hot-swap via `wg set` (`update_wireguard_peer_live`), deletion. Peer IDs: 9001-9050.
-- **`openvpn.py`** — `RouterOpenvpn(uci, service_ctl, alloc_tunnel_id, ssh)`: OVPN client config management, `.ovpn` + auth file writing, route policy rules. Client IDs: 9051-9099.
-- **`proton_wg.py`** — `RouterProtonWG(uci, ipset, iptables, iproute, service_ctl, alloc_tunnel_id, ssh)`: Full proton-wg lifecycle: process start/stop, interface creation, iproute2 routing, firewall zones, iptables mangle rules, init.d boot persistence. 4 slots (protonwg0-3). Per-tunnel dnsmasq for DNS isolation (`_start_proton_wg_dnsmasq`/`_stop_proton_wg_dnsmasq`): creates dnsmasq config, conf-dir, resolv-file, CT zone rules, and DNS REDIRECT to match the firmware's per-tunnel DNS mechanism. DNS port formula: `2000 + (mark >> 12) * 100 + 53`. Also `update_config_live()` (zero-flicker server switch) and `update_tunnel_env()` (tunnel ID healing).
-- **`adblock`** (now `modules/dns_filtering/adapters/outbound/router_adblock.py`) — `RouterAdblock(uci, ipset, iptables, service_ctl, ssh, ip6tables=None)`: Injects `addn-hosts` blocklist directives into per-tunnel dnsmasq conf-dirs (`/tmp/dnsmasq.d.<iface>/`). Each VPN tunnel's dnsmasq picks up the blocklist via its conf-dir; no-VPN uses the main dnsmasq at `/tmp/dnsmasq.d/`. `sync_adblock(ifaces)` manages snippet injection/removal and persists interface list for firewall-reload recovery. Includes one-time legacy cleanup (`_cleanup_old_redirect_infra`) for migration from the old separate-dnsmasq + ipset + iptables REDIRECT approach. Safety: snippets only injected when the blocklist file has content.
-- **`lan_access`** (now `modules/lan_access/adapters/outbound/router_lan_access.py`; `RouterAPI.lan_access` still returns it) — `RouterLanAccess(uci, iptables, service_ctl, ssh)`: Network discovery from UCI wireless/network/firewall, zone forwarding rules, AP isolation, per-device iptables exceptions, network creation/deletion (with MediaTek WiFi driver reload).
+Rules: [backend/modules/vpn_routing/CLAUDE.md](../../backend/modules/vpn_routing/CLAUDE.md).
+Deep-dives: [tunnel-strategy-internals.md](tunnel-strategy-internals.md),
+[proton-wg-internals.md](proton-wg-internals.md),
+[smart-protocol.md](smart-protocol.md),
+[server-switch-internals.md](server-switch-internals.md),
+[source-of-truth.md](source-of-truth.md),
+[router-layer-internals.md](router-layer-internals.md),
+[proton-api-gotchas.md](proton-api-gotchas.md).
+
+Groups (VPN / NoVPN / NoInternet), ProtonVPN tunnels (kernel WireGuard,
+OpenVPN, proton-wg TCP/TLS), device assignment, server selection, the
+profile store and its router backup, the SSE stream. Owns the `RouterAPI`
+hub class.
+
+| File | What |
+|---|---|
+| `domain/profile_keys.py` | stable `(vpn_protocol, peer_id\|client_id\|tunnel_name)` keys matching local profiles to router rules |
+| `domain/server_selection.py` | pure scoring: Proton `score` → scope filter → blacklist → favourite boost (30%) → latency tiebreaker (15%); `resolve_scope_to_server`, `find_better_server`, `filter_servers_by_scope` |
+| `domain/naming.py` | `pwg_mac_*` ipset prefix (`PWG_IPSET_PREFIX`) |
+| `application/vpn_service.py` | `VPNService` — the facade routes and jobs use: composes `ProfileService`, `AssignmentService`, `SmartProtocolManager`; tunnel connect/disconnect, NoInternet sync, proton-wg ipset reconciliation, `sync_adblock_to_router` (→ `GroupChanged`) |
+| `application/profile_service.py` | `ProfileService` — create / update / delete / `change_type` / `switch_server` / `change_protocol` / reorder / guest |
+| `application/assignment_service.py` | `AssignmentService` — `resolve_assignments`, `assign_device`; kernel WG/OVPN → `router.devices`, proton-wg → `router.ipset_ops` + local store, non-VPN → local store |
+| `application/tunnel_strategy.py` | one strategy per protocol family (`get_strategy`) |
+| `application/smart_protocol.py` | `SmartProtocolManager` — WG UDP → TCP → TLS → OVPN UDP → TCP fallback (45s per attempt) |
+| `application/protocol_limits.py` | max 5 WG, 5 OVPN, 4 proton-wg; `check_protocol_slot` / `require_protocol_slot` |
+| `application/profile_healer.py` | heals duplicate proton-wg tunnel IDs during list build |
+| `application/profile_list_builder.py` | canonical group list: router rules + local store + Proton data; self-heals anonymous `@rule[N]` |
+| `application/backup_service.py` | `profile_store.json` ↔ router backup (`check_and_auto_restore`, `backup_local_state_to_router`) |
+| `application/group_directory.py` | group → ipset / dnsmasq instance maps for other modules |
+| `adapters/outbound/router_api.py` | `RouterAPI(RouterHub)` + facades `router_policy`, `router_tunnel`, `router_firewall`, `router_assignments` (`devices`), `router_wireguard`, `router_openvpn`, `router_proton_wg`; `ipset_ops.py`, `noint_sync.py`, `router_types.py` |
+| `adapters/outbound/proton_api.py` | `ProtonAPI` over `proton-vpn-api-core` (session, servers, WG/OVPN configs, persistent certs) |
+| `adapters/outbound/latency_probe.py` | TCP connect-time **from the router** (`curl -w "%{time_connect}"`), never locally |
+| `adapters/inbound/http_profiles.py`, `http_assignments.py`, `http_server_prefs.py`, `http_stream.py` (+ `http_common.py` guards) | REST + SSE (`/api/stream`, 10s tick) |
+| `adapters/inbound/mcp_groups.py`, `mcp_tunnels.py`, `mcp_servers.py`, `mcp_assignments.py` | MCP tools |
+| `adapters/inbound/auto_optimizer.py` | 60s poll: server-data refresh (~15min loads / ~3h list), daily optimisation in the configured window (`MIN_DWELL_HOURS=6`), cert renewal within 30 days of expiry |
+| `adapters/inbound/device_tracker.py` | new MACs → guest group; `noint_stale` flag on IP change (leases come from the devices module) |
+
+- **Public API** (`VpnRoutingModule`): `service()`, `proton()`,
+  `device_assignments()`, `groups()`, `groups_by_id()`, `group_ipsets()`,
+  `dnsmasq_ifaces()`; module-level `build_router(host, key_filename)` (the
+  `RouterFactory` system uses).
+- **Peers in**: `devices_service`, `lan_service` (global IPv6 cascade).
+- **Events**: publishes `GroupDeleted`, `GroupChanged`, `AssignmentChanged`;
+  consumes `SettingsChanged` (alternative routing, global IPv6).
+
+## `lan_access` — LAN networks and cross-network access
+
+Rules: [backend/modules/lan_access/CLAUDE.md](../../backend/modules/lan_access/CLAUDE.md).
+Router side: [router-features-translation.md](router-features-translation.md) (LAN sections).
+
+Networks (SSID + bridge + fw3 zone + DHCP), zone forwardings, WiFi
+isolation, per-network IPv6, per-device exceptions, mDNS reflection.
+
+| File | What |
+|---|---|
+| `domain/networks.py` | access matrix, zone-id generation, subnet pick, exception validation/prune, devices in a subnet |
+| `application/service.py` | `LanAccessService` — networks CRUD, `update_access_rules`, `set_isolation`, `set_ipv6` / `set_ipv6_all`, exceptions, `reapply_all` |
+| `adapters/outbound/router_lan_access.py` | `RouterLanAccess` — UCI / iptables / ip-rule work; the one guarded `ifup` |
+| `adapters/outbound/router_mdns.py` | `RouterMdns` — avahi reflector over the app's networks |
+| `adapters/outbound/config_store.py` | `lan_access` section of `config.json` |
+| `adapters/outbound/peers.py` | `ModuleDevices` → devices service |
+
+- **Public API**: `LanAccessModule.service()` (devices, vpn_routing and
+  activity read networks through it); `build_router_adapter(router)`.
+- **Events**: publishes `NetworksChanged`.
+
+## `dns_filtering` — ad/tracker blocking
+
+Rules: [backend/modules/dns_filtering/CLAUDE.md](../../backend/modules/dns_filtering/CLAUDE.md)
+
+Merged blocklist `/etc/fvpn/blocklist.hosts` loaded with an `addn-hosts`
+snippet into the dnsmasq instance of each group with `adblock` on.
+
+| File | What |
+|---|---|
+| `domain/blocklist.py` | presets, hosts parsing, merge/render, hash |
+| `application/service.py` | `DnsFilteringService` — settings, `update_now`, `daily_update`, `sync`, blocked-domain search |
+| `adapters/outbound/router_adblock.py` | `RouterAdblock` — conf-dir snippets, `/etc/fvpn/adblock_rules.sh` include |
+| `adapters/outbound/http_fetcher.py`, `config_store.py`, `peers.py` (`AdblockTargets` over vpn_routing) | ports |
+
+- **Public API**: `service()`, `sync()`; `build_router_adapter(router)`.
+- **Peers in**: `vpn_routing=vpn` (`groups_by_id`, `dnsmasq_ifaces`).
+- **Jobs**: `dns-filtering-daily`.
+- **Events**: consumes `GroupChanged` → `sync()`.
+
+## `vpn_bypass` — traffic that skips the VPN
+
+Rules: [backend/modules/vpn_bypass/CLAUDE.md](../../backend/modules/vpn_bypass/CLAUDE.md)
+
+| File | What |
+|---|---|
+| `domain/exceptions.py`, `domain/presets.py` | rule blocks, scope validation, preset resolution, dropping a deleted group |
+| `application/service.py` | `VpnBypassService` — CRUD, toggle, custom presets, dnsmasq-full check/install, `reapply_all` |
+| `adapters/outbound/router_vpn_bypass.py` | `FVPN_BYPASS` mangle chain (mark 0x8000), `fvpn_byp_*` ipsets, table 1008, `/etc/fvpn/vpn_bypass.sh` |
+| `adapters/outbound/config_store.py`, `peers.py` (`GroupIpsets` over vpn_routing) | ports |
+
+- **Public API**: `service()`; `build_router_adapter(router)`.
+- **Events**: consumes `GroupDeleted`.
+
+## `split_vpn` — third-party VPNs for selected destinations
+
+Rules: [backend/modules/split_vpn/CLAUDE.md](../../backend/modules/split_vpn/CLAUDE.md).
+Deep-dive: [split-vpn-internals.md](split-vpn-internals.md).
+
+| File | What |
+|---|---|
+| `domain/constants.py`, `settings.py`, `vpns.py`, `totp.py` | slots/marks/tables, normalisation + config rendering, record rules, RFC 6238 |
+| `application/service.py` | `SplitVpnService` — CRUD, credentials, connect/disconnect, `reapply_all`, presence monitor `check_and_reconnect`, runtime install |
+| `adapters/outbound/router_split_vpn.py` | `RouterSplitVpn(uci, ssh)` — svctl script, routing, dnsmasq snippets, presence probe |
+| `adapters/outbound/runtime_artifacts.py`, `secrets.py`, `dns_resolver.py`, `config_store.py`, `peers.py` (`VpnRoutingGroups`) | ports |
+
+- **Public API**: `service()`; `build_router_adapter(router)`.
+- **Jobs**: `split-vpn-monitor` (60s).
+- **Events**: consumes `GroupDeleted`, `AssignmentChanged`.
+
+## `activity` — per-device DNS / connection / usage history
+
+Rules: [backend/modules/activity/CLAUDE.md](../../backend/modules/activity/CLAUDE.md).
+Deep-dive: [activity-internals.md](activity-internals.md),
+[ADR 0002](../adr/0002-activity-pull-spool.md).
+
+| File | What |
+|---|---|
+| `domain/` | `dnsmasq_log`, `conntrack_log`, `chunk`, `snapshot`, `attribution`, `ingest`, `groups`, `model` — pure parsing and event-time attribution |
+| `application/` | `collect.py` (pull spool → DuckDB), `capture.py` (install/uninstall router capture), `queries.py`, `enrich.py` |
+| `adapters/outbound/router_log_source.py` (+ `router_scripts/`) | `RouterActivityLogSource` — `fvpn-activity` procd service, spool chunks |
+| `adapters/outbound/duckdb_repository.py` | `backend/data/activity.duckdb` |
+| `adapters/outbound/peer_directory.py` | devices / networks / groups from the devices, lan_access and vpn_routing peers |
+| `adapters/outbound/classifiers.py`, `dbip_geolocator.py`, `site_resolver.py` | enrichment |
+
+- **Public API**: none beyond the Module protocol (its blueprint).
+- **Peers in**: `devices_service`, `lan_service`, `groups=vpn.groups`.
+- **Jobs**: `activity-collect`, `activity-repair`, `activity-enrich`.
 
 ---
 
-## `services/` — Business Logic
+## Shared kernel (`backend/shared/`)
 
-### `modules/vpn_routing/application/vpn_service.py` — Top-level orchestrator facade
-Thin facade (~276 lines) that composes `ProfileService`, `DeviceService` (assignment), `IpsetOps`, `SmartProtocolManager`, and `profile_list_builder` into a unified interface. Owns tunnel control (`connect_profile`, `disconnect_profile`), smart protocol management, cross-cutting sync operations (`sync_adblock_to_router` → publishes `GroupChanged`, handled by the dns_filtering module; `sync_noint_to_router`, ipset reconciliation), and device delegation. All callers (routes, CLI, background threads) use `VPNService` as the single entry point. No Flask dependency.
+Rules: [backend/shared/CLAUDE.md](../../backend/shared/CLAUDE.md). No business
+rules; never imports `modules`.
 
-### `modules/vpn_routing/application/profile_service.py` — Profile CRUD and mutations
-`ProfileService` handles profile lifecycle: `create_profile`, `update_profile`, `delete_profile`, `change_type`, `switch_server`, `change_protocol`, `reorder_profiles`, `set_guest_profile`. Uses callbacks for cross-cutting concerns (`cancel_smart_fn`, `sync_noint_fn`, `sync_adblock_fn`) following the same pattern as `DeviceService.assign_device()`. Includes DRY helper methods: `_acquire_lock`, `_create_tunnel`, `_teardown_tunnel`, `_reassign_devices`, `_persist_tunnel_update`, `_sync_lan_state`.
-
-### `modules/vpn_routing/application/profile_list_builder.py` — Profile list query
-Standalone `build_profile_list()` function that merges three data sources (router route_policy rules, local profile_store metadata, live Proton server data) into the canonical profile list for `/api/profiles`. Read-only — no mutation side-effects. Self-heals anonymous `@rule[N]` sections and detects ghost/orphan profiles.
-
-### `modules/vpn_routing/application/backup_service.py` — Profile store backup/restore
-`backup_local_state_to_router()` pushes `profile_store.json` to the router wrapped in a `_meta` envelope (timestamp, fingerprint, format version). `check_and_auto_restore()` restores from the router backup on unlock if newer. Silent disaster recovery.
-
-### `modules/vpn_routing/application/assignment_service.py` — Device → group assignment
-`DeviceService` resolves (`resolve_assignments`) and writes (`assign_device`) device → group assignments. Listing, labels and reserved IPs live in `modules/devices` (see its `CLAUDE.md`). Assignment logic branches by protocol: kernel WG/OVPN → `router.devices.set_device_vpn()`, proton-wg → `IpsetOps.ensure_and_add()` + local store, non-VPN → local store only.
-
----
-
-## `proton_vpn/` — ProtonVPN Integration
-
-### `modules/vpn_routing/adapters/outbound/proton_api.py` — ProtonVPN wrapper
-Thin synchronous wrapper around `proton-vpn-api-core`. Login (with 2FA), server list, WG/OVPN config generation. WireGuard configs use **persistent-mode certificates** (365-day validity). Each VPN profile gets its own Ed25519 key pair. All VPN options (NetShield, Moderate NAT, NAT-PMP, VPN Accelerator) work with both WireGuard (certificate features) and OpenVPN (username suffixes). See [proton-api-gotchas.md](proton-api-gotchas.md).
-
-### `modules/vpn_routing/domain/server_selection.py` — Server scoring and selection
-Pure functions. Ranking: Proton `score` (lower = better) → blacklist filter → favourite boost (30% tolerance) → latency tiebreaker (15% similarity). Key functions: `resolve_scope_to_server()`, `find_better_server()`.
-
-### `modules/vpn_routing/adapters/outbound/latency_probe.py` — TCP latency measurement
-**Probes always run from the router via SSH** (never locally — host may be behind VPN). Uses `curl -w "%{time_connect}"` because BusyBox `nc` lacks `-z`/`-w`.
-
----
-
-## `vpn/` — Protocol Logic
-
-### `modules/vpn_routing/application/tunnel_strategy.py` — Protocol-specific tunnel operations
-Strategy pattern for tunnel create/delete/connect/disconnect/switch across the three protocol families (kernel WG, proton-wg, OpenVPN). Three concrete strategies implement a shared `TunnelStrategy` ABC; callers obtain the right one via `get_strategy(vpn_protocol)`. See [tunnel-strategy-internals.md](tunnel-strategy-internals.md).
-
-### `modules/vpn_routing/application/smart_protocol.py` — Automatic protocol fallback
-`SmartProtocolManager` handles non-blocking protocol fallback when a VPN tunnel doesn't connect within 45s. Cycles through WG UDP → WG TCP → WG TLS → OVPN UDP → OVPN TCP. See [smart-protocol.md](smart-protocol.md).
-
-### `modules/vpn_routing/application/protocol_limits.py` — Protocol slot enforcement
-`MAX_WG_GROUPS=5`, `MAX_OVPN_GROUPS=5`, `MAX_PWG_GROUPS=4`. Two entry points: `check_protocol_slot()` (returns bool) and `require_protocol_slot()` (raises `LimitExceededError`).
-
-### `modules/vpn_routing/application/profile_healer.py` — Startup self-healing
-`ProfileHealer.heal_duplicate_tunnel_ids()` detects proton-wg profiles that share a `tunnel_id` and allocates fresh IDs. Called during `build_profile_list`.
-
-### `modules/vpn_routing/domain/profile_keys.py` — Profile ↔ router key-matching
-`local_router_key()` and `router_rule_key()` produce stable `(vpn_protocol, peer_id|client_id)` tuples for matching local profiles to router rules.
-
----
-
-## `persistence/` — Local Storage
-
-### `shared/persistence/profile_store.py` — Local JSON persistence
-Atomic JSON read/write for the slim local store (UI metadata + non-VPN assignments). WireGuard VPN profiles additionally store `wg_key` and `cert_expiry`.
-
-### `shared/persistence/secrets_manager.py` — Encrypted credentials
-Fernet (AES-128-CBC + HMAC-SHA256) with PBKDF2 key derivation. Stores ProtonVPN and router credentials in `secrets.enc`.
-
----
-
-## `background/` — Daemon Threads
-
-### `modules/vpn_routing/adapters/inbound/auto_optimizer.py` — Background server switcher
-Daemon thread, `_poll_loop` every 60s. Four jobs: (1) server data refresh (~15min loads, ~3h full list), (2) server optimization (daily, `MIN_DWELL_HOURS=6` cooldown), (3) cert renewal (daily, within 30 days of expiry), (4) blocklist update (daily).
-
-### `modules/vpn_routing/adapters/inbound/device_tracker.py` — New-device auto-assigner
-Polls DHCP leases every 30s. Auto-assigns newly-discovered MACs to the guest profile. Maintains in-memory `_known_macs` set and `noint_stale` flag for IP-change detection.
+| Path | What |
+|---|---|
+| `module.py` | `Module` protocol, `UnlockContext(router, secrets)` |
+| `events.py` | `EventBus` / `bus`; `GroupDeleted`, `GroupChanged`, `AssignmentChanged`, `DevicesChanged`, `NetworksChanged`, `SettingsChanged` |
+| `jobs.py` | `BackgroundJob` (interval daemon thread) |
+| `router/ssh.py`, `router/guard.py`, `router/hub.py` | `RouterSsh` transport, `CommandGuard`, `RouterHub` (transport + lazy tools) |
+| `router/tools/` | `Uci`, `Ipset`, `Iptables`/`Ip6tables`, `Iproute`, `ServiceCtl`, `wg_show`, `Files`, `Procd` |
+| `router/coordination/` | `uci_lock` (`uci_transaction`/`uci_atomic`), `tunnel_ids` (`next_tunnel_id`, 300–399), `dnsmasq` (`DnsmasqInstances`), `ipv6_forward`, `chain_order`, `firewall_reload` |
+| `persistence/config_store.py` | `ConfigStore` — locked atomic read-modify-write of `config.json`; `ConfigSection` |
+| `persistence/profile_store.py` | `profile_store.json` (groups, device assignments, display order); save callback pushes the router backup |
+| `persistence/secrets_manager.py` | Fernet `secrets.enc` (PBKDF2) + the process-wide `config_store()` |
+| `persistence/sops_store.py` | SOPS secrets (`secrets/*.enc.yaml`) — see [../sops-secrets.md](../sops-secrets.md) |

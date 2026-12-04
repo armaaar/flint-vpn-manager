@@ -24,7 +24,7 @@ These names make our configs visible in the GL.iNet router dashboard (http://192
 
 ## File Transfer to Router
 
-The router runs Dropbear (no SFTP). Use `write_file()` in `router_api.py` which pipes content through SSH stdin:
+The router runs Dropbear (no SFTP). Use `write_file()` / `write_bytes()` of `RouterSsh` (`backend/shared/router/ssh.py`), which pipe content through SSH stdin (≥1MB via `scp -O`) into a hidden temp sibling, then `mv` it over the target:
 
 ```python
 router.write_file("/path/on/router", content_string)
@@ -82,7 +82,7 @@ See [proton-wg-internals.md](proton-wg-internals.md) for process targeting, mang
 
 **Firmware ≥ 4.11 — do NOT `rmmod mt_wifi`.** On 4.11.0 the module reload panicked the router (`kernel.panic=3` → reboot, no crash log: eMMC, no mtdoops partition) and the UCI changes committed just before were lost because they hadn't been flushed to flash. `_reload_wifi_driver()` now does `sync` + a clean `reboot` on ≥ 4.11; the boot-time `mtk-wifi-configurator` sizes `BssidNum` from UCI. Always `sync` after committing UCI before anything risky.
 
-**Solution (firmware < 4.11)**: `router_lan_access.py`'s `_reload_wifi_driver()` performs a full driver reload:
+**Solution (firmware < 4.11)**: `modules/lan_access/adapters/outbound/router_lan_access.py`'s `_reload_wifi_driver()` performs a full driver reload:
 `wifi down` → `rmmod mtk_warp_proxy` → `rmmod mt_wifi` → `insmod mt_wifi` → `insmod mtk_warp_proxy` → `wifi up` → firewall/dnsmasq reload
 
 - Runs detached (`&`) via SSH so it survives the SSH disconnect (WiFi drop kills the SSH session)

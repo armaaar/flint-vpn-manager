@@ -94,12 +94,12 @@ There's deliberately no standalone CLI — the REST API covers every scripted us
 
 ```
 backend/              Flask REST API + MCP server
-  app.py, consts.py, service_registry.py
-  services/           Business-logic layer
-  router/             SSH transport + domain facades
-  proton_vpn/         ProtonVPN API wrapper
-  background/         Auto-optimizer, device tracker
-  persistence/        Profile store + encrypted credential vault
+  app.py, bootstrap.py, consts.py   Entry point, composition root, constants
+  modules/            One package per business area (system, devices, vpn_routing,
+                      lan_access, dns_filtering, vpn_bypass, split_vpn, activity),
+                      each hexagonal: domain/ application/ adapters/ module.py
+  shared/             Shared kernel: SSH transport + command guard, router CLI tools,
+                      router-resource coordinators, events, jobs, persistence
   mcp_server/         Model Context Protocol server
 frontend/             Svelte 5 + Vite
 static/               Built frontend (served by Flask, gitignored)
