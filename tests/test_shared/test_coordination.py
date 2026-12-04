@@ -90,14 +90,14 @@ def test_list_classifies_instances(router):
     insts = {i.name: i for i in DnsmasqInstances(ssh, uci).list()}
     assert set(insts) == {"cfg01411c", "wgclient1", "protonwg0"}
     assert insts["protonwg0"].standalone and not insts["wgclient1"].standalone
-    assert insts["wgclient1"].log_path == "/tmp/fvpn_dnslog/wgclient1.log"
+    assert insts["wgclient1"].log_path == "/tmp/fvpn_dnslog_wgclient1.log"
 
 
 def test_enable_uses_uci_for_gl_and_config_lines_for_standalone(router):
     ssh, uci, sent = router
     result = DnsmasqInstances(ssh, uci).set_query_logging(True)
     uci.set.assert_any_call("dhcp.wgclient1.logqueries", "1")
-    uci.set.assert_any_call("dhcp.cfg01411c.logfacility", "/tmp/fvpn_dnslog/cfg01411c.log")
+    uci.set.assert_any_call("dhcp.cfg01411c.logfacility", "/tmp/fvpn_dnslog_cfg01411c.log")
     uci.commit.assert_called_once_with("dhcp")
     assert any(QUERY_LOG_FLAG in c and ": >" in c for c in sent)
     # no conf-dir snippet: jailed GL instances can't open such a path
@@ -130,7 +130,7 @@ def test_disable_removes_uci_options_flag_and_logs(router):
     DnsmasqInstances(ssh, uci).set_query_logging(False)
     uci.delete.assert_any_call("dhcp.wgclient1.logqueries")
     assert any(c == f"rm -f {QUERY_LOG_FLAG}" for c in sent)
-    assert sent[-1] == "rm -rf /tmp/fvpn_dnslog"
+    assert sent[-1] == "rm -f /tmp/fvpn_dnslog_*.log"
 
 
 def test_restarts_are_rate_limited(router):
@@ -164,5 +164,5 @@ def test_health_compares_against_flag(router):
 def test_standalone_log_lines():
     assert standalone_log_lines("protonwg0", False) == "log-facility=/dev/null\n"
     on = standalone_log_lines("protonwg0", True)
-    assert "log-queries=extra" in on and "/tmp/fvpn_dnslog/protonwg0.log" in on
+    assert "log-queries=extra" in on and "/tmp/fvpn_dnslog_protonwg0.log" in on
     assert QUERY_LOG_FLAG in STANDALONE_LOG_SHELL and "$iface" in STANDALONE_LOG_SHELL

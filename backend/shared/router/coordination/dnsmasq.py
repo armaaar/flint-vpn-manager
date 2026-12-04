@@ -38,7 +38,12 @@ if TYPE_CHECKING:
 
 CONF_GLOB_DIR = "/var/etc"
 CONF_PREFIX = "dnsmasq.conf."
-QUERY_LOG_DIR = "/tmp/fvpn_dnslog"
+# Query logs live directly in /tmp (no subdirectory): GL's init script
+# ``touch``es the logfacility path before bind-mounting it into the jail,
+# and at boot a subdirectory wouldn't exist yet — touch fails, the jail
+# mount fails, dnsmasq doesn't start. Never move these into a directory.
+QUERY_LOG_PREFIX = "/tmp/fvpn_dnslog_"
+QUERY_LOG_GLOB = "/tmp/fvpn_dnslog_*.log"
 QUERY_LOG_FLAG = "/etc/fvpn/dnsmasq_query_log.on"
 STANDALONE_PREFIX = "protonwg"
 DNSMASQ_BIN = "/usr/sbin/dnsmasq"
@@ -46,7 +51,7 @@ MIN_RESTART_INTERVAL = 30.0
 
 
 def query_log_path(instance: str) -> str:
-    return f"{QUERY_LOG_DIR}/{instance}.log"
+    return f"{QUERY_LOG_PREFIX}{instance}.log"
 
 
 def standalone_log_lines(instance: str, enabled: bool) -> str:
@@ -61,8 +66,7 @@ def standalone_log_lines(instance: str, enabled: bool) -> str:
 # ``$dnsmasq_log`` to the printf-ready log lines.
 STANDALONE_LOG_SHELL = (
     f'if [ -f {QUERY_LOG_FLAG} ]; then '
-    f'mkdir -p {QUERY_LOG_DIR}; '
-    f'dnsmasq_log="log-queries=extra\\nlog-facility={QUERY_LOG_DIR}/$iface.log\\n"; '
+    f'dnsmasq_log="log-queries=extra\\nlog-facility={QUERY_LOG_PREFIX}$iface.log\\n"; '
     f'else dnsmasq_log="log-facility=/dev/null\\n"; fi'
 )
 
@@ -129,9 +133,7 @@ class DnsmasqInstances:
         standalone = [i for i in instances if i.standalone]
 
         if enabled:
-            self._ssh.exec(
-                f"mkdir -p {QUERY_LOG_DIR} /etc/fvpn && : > {QUERY_LOG_FLAG}"
-            )
+            self._ssh.exec(f"mkdir -p /etc/fvpn && : > {QUERY_LOG_FLAG}")
             files = " ".join(shlex.quote(i.log_path) for i in instances)
             if files:
                 self._ssh.exec(f"for f in {files}; do : >> \"$f\"; done")
@@ -157,7 +159,7 @@ class DnsmasqInstances:
             self._rewrite_standalone_log_lines(inst, enabled)
             result[inst.name] = self.restart_standalone(inst)
         if not enabled:
-            self._ssh.exec(f"rm -rf {QUERY_LOG_DIR}")
+            self._ssh.exec(f"rm -f {QUERY_LOG_GLOB}")
         return result
 
     def query_logging_health(self) -> dict[str, bool]:

@@ -20,7 +20,6 @@ from consts import (
 )
 from router.tools.uci import Uci
 from shared.router.coordination.dnsmasq import (
-    QUERY_LOG_DIR,
     QUERY_LOG_FLAG,
     STANDALONE_LOG_SHELL,
     standalone_log_lines,
@@ -764,7 +763,7 @@ class RouterProtonWG:
         # owned by shared.router.coordination.dnsmasq — log lines must come
         # after conf-dir so a snippet can never override them.
         log_on = self._ssh.exec(
-            f"[ -f {QUERY_LOG_FLAG} ] && mkdir -p {QUERY_LOG_DIR} && echo y || true"
+            f"[ -f {QUERY_LOG_FLAG} ] && echo y || true"
         ).strip() == "y"
         dnsmasq_conf += standalone_log_lines(iface, log_on)
         self._ssh.write_file(conf_path, dnsmasq_conf)

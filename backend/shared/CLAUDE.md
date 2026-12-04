@@ -47,7 +47,10 @@ enforced by `.importlinter` (`tests/architecture`).
   kills LAN DNS. Query logging = UCI `logqueries`/`logfacility` for GL,
   config lines for our standalone `protonwgN` (written by the proton-wg
   facade from `standalone_log_lines()` / `STANDALONE_LOG_SHELL`). The
-  router-side flag `/etc/fvpn/dnsmasq_query_log.on` is the truth.
+  router-side flag `/etc/fvpn/dnsmasq_query_log.on` is the truth. Query logs
+  are `/tmp/fvpn_dnslog_<instance>.log` — **directly in /tmp, never a
+  subdirectory**: GL's init `touch`es the path before the jail mount, and at
+  boot a subdirectory doesn't exist yet → dnsmasq fails to start.
   `/etc/init.d/dnsmasq restart` blips DNS for the whole LAN — rate-limited,
   never from a firewall include. Standalone configs pass `dnsmasq --test`
   before a restart.

@@ -363,7 +363,7 @@ class TestStartProtonWgDnsmasq:
         body = next(c[0][1] for c in ssh.write_file.call_args_list
                     if "dnsmasq.conf.protonwg0" in str(c))
         assert "log-queries=extra" in body
-        assert "log-facility=/tmp/fvpn_dnslog/protonwg0.log" in body
+        assert "log-facility=/tmp/fvpn_dnslog_protonwg0.log" in body
         assert body.index("conf-dir=") < body.index("log-facility=")
 
     def test_query_logging_off_by_default(self, pwg, ssh):
