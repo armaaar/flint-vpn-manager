@@ -260,3 +260,33 @@ def test_changed_spool_script_restarts_running_service():
     src, _ = _source(ssh, logging_on=True)
     assert "spool script" in src.repair()
     assert any("/etc/init.d/fvpn-activity restart" in c for c in ssh.cmds)
+
+
+def test_mcp_tools_call_the_rest_api():
+    from modules.activity.adapters.inbound import mcp_tools
+
+    class FakeMcp:
+        def __init__(self):
+            self.tools = {}
+
+        def tool(self, description=None):
+            def deco(fn):
+                self.tools[fn.__name__] = (fn, description or fn.__doc__)
+                return fn
+            return deco
+
+    api = MagicMock()
+    api.get.return_value = {"ok": True}
+    api.put.return_value = {"capture_enabled": True}
+    m = FakeMcp()
+    mcp_tools.register(m, api)
+    assert set(m.tools) == {"flint_activity_summary", "flint_activity_dns", "flint_activity_connections",
+                            "flint_activity_domain", "flint_activity_status", "flint_activity_set_capture"}
+    assert all(desc for _, desc in m.tools.values())
+    m.tools["flint_activity_dns"][0](scope="device", id="aa:bb:cc:dd:ee:01", range="7d", outcome="blocked")
+    api.get.assert_called_with("/api/activity/dns", scope="device", range="7d", id="aa:bb:cc:dd:ee:01",
+                               outcome="blocked", limit=100, offset=0)
+    m.tools["flint_activity_summary"][0]()
+    assert "id" not in api.get.call_args.kwargs
+    m.tools["flint_activity_set_capture"][0](enabled=False)
+    api.put.assert_called_with("/api/activity/capture", json={"enabled": False})

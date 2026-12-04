@@ -136,6 +136,19 @@ Third-party VPNs (Barracuda CloudGen) on the router that carry only work domains
 | `flint_read_log` | Tail a log file. |
 | `flint_clear_log` | Clear a log. |
 
+### Activity (per-device history)
+
+All query tools take `scope` (`all` / `network` / `group` / `device`), `id` (zone, group id or MAC; omit for `all`) and `range` (`1h`, `6h`, `24h`, `7d`, `30d`, `90d`, `365d`).
+
+| Tool | Purpose |
+|---|---|
+| `flint_activity_summary` | KPIs, time series, top sites by lookups and by data (category/app/country), DNS outcomes, traffic per route (`egress`: a group's VPN, `wan`, `split:N`), top devices/groups/networks, usage. |
+| `flint_activity_dns` | Paged DNS log (filter `search`, `outcome`, e.g. `blocked`). |
+| `flint_activity_connections` | Paged connection log: destination, port, bytes, route taken, geo. `domain: null` = no matching lookup (encrypted DNS / hard-coded IP). |
+| `flint_activity_domain` | One site: names looked up, devices, server IPs with country/org, first/last seen. |
+| `flint_activity_status` | Capture on/off, router service, buffer size, dropped chunks, last collect. |
+| `flint_activity_set_capture` | Turn capture on/off — restarts the router's DNS once. |
+
 ### Housekeeping
 
 | Tool | Purpose |

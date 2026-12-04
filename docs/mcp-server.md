@@ -25,6 +25,11 @@ The server exposes tools under the `flint_*` prefix, grouped by module:
 | **Settings** | `flint_get_settings`, `flint_update_settings` |
 | **Status** | `flint_get_router_ip`, `flint_get_vpn_status` |
 | **Logs** | `flint_list_logs`, `flint_read_log`, `flint_clear_log` |
+| **Activity** | `flint_activity_summary`, `flint_activity_dns`, `flint_activity_connections`, `flint_activity_domain`, `flint_activity_status`, `flint_activity_set_capture` |
+
+### Activity
+
+Per-device history (what each device looked up and connected to, where, how much, via which route). Every query tool takes `scope` (`all` / `network` / `group` / `device`), `id` (zone, group id or MAC) and `range` (`1h`…`365d`). Capture must be on (`flint_activity_status` → `capture_enabled`); `flint_activity_set_capture` restarts the router's DNS once. Tools are registered from the module (`backend/modules/activity/adapters/inbound/mcp_tools.py`).
 
 ### Split VPNs
 
