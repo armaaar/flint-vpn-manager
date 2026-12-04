@@ -2,7 +2,7 @@
 
 - ``config_store`` → ``shared.persistence.secrets_manager.config_store`` (config.json)
 - ``filter_targets`` → the dnsmasq instances of groups with ``adblock`` on
-  (``services.group_ipsets.build_dnsmasq_iface_map``; the vpn_routing
+  (``modules.vpn_routing.module.build_dnsmasq_iface_map``; the vpn_routing
   module's public API when it migrates).
 """
 
@@ -17,7 +17,7 @@ def config_store():
 def filter_targets(router):
     def targets() -> set[str]:
         import shared.persistence.profile_store as ps
-        from services.group_ipsets import build_dnsmasq_iface_map
+        from modules.vpn_routing.module import build_dnsmasq_iface_map
         wanted = {p["id"] for p in ps.load().get("profiles", []) if p.get("adblock")}
         if not wanted:
             return set()

@@ -13,7 +13,7 @@ Tool Layer        shared/router/tools/uci, ipset, iptables, iproute, service_ctl
                   wg_show, files, procd   (router/tools/* are aliases)
                   ↓ calls ssh.exec()
 SSH Transport     shared/router/ssh.py (RouterSsh) + guard.py (CommandGuard)
-                  router/api.py (RouterAPI) subclasses it as the facade hub
+                  modules/vpn_routing/adapters/outbound/router_api.py (RouterAPI) subclasses it as the facade hub
 ```
 
 Facades live in the legacy `router/` package; transport and tools live in the
@@ -23,7 +23,7 @@ and access everything via `router.policy.*`, `router.tunnel.*`, etc. Modules
 (`backend/modules/*`) get the `RouterAPI` through `UnlockContext` and use
 only its transport, `shared` tools and `shared/router/coordination`.
 
-## SSH Transport (`shared/router/ssh.py`, `router/api.py`)
+## SSH Transport (`shared/router/ssh.py`, `modules/vpn_routing/adapters/outbound/router_api.py`)
 
 `RouterSsh` manages the Paramiko connection: `connect()`, `disconnect()`,
 `exec(command)`, `exec_bytes(command)`, `write_file(path, content)`,
@@ -58,7 +58,7 @@ Five classes that wrap the router's CLI tools with consistent quoting, error han
 
 **When to use raw `self._ssh.exec()` vs tool layer**: The tool layer covers the 5 high-frequency CLI tools. Other router commands (`wg show`, `cat`, `grep`, `pidof`, `ifstatus`, `ubus call`, `iwinfo`, `curl`, `mkdir`, `rm`, `chmod`, `sed`) are fine as raw `exec()` calls — they're infrequent and don't benefit from a wrapper.
 
-Shared WireGuard parsing lives in `router/tools/wg_show.py`: `parse_handshake_age()` and `parse_transfer()` are used by both `RouterTunnel` and `RouterProtonWG`.
+Shared WireGuard parsing lives in `shared/router/tools/wg_show.py`: `parse_handshake_age()` and `parse_transfer()` are used by both `RouterTunnel` and `RouterProtonWG`.
 
 ## Feature Facades (`router/facades/`)
 
@@ -73,13 +73,13 @@ class RouterPolicy:
 
 | Facade | File | Constructor dependencies |
 |--------|------|------------------------|
-| `RouterPolicy` | `router/facades/policy.py` | `(uci, ssh)` |
-| `RouterTunnel` | `router/facades/tunnel.py` | `(uci, service_ctl, ssh)` |
-| `RouterFirewall` | `router/facades/firewall.py` | `(uci, ipset, service_ctl, ssh)` |
-| `RouterDevices` | `router/facades/devices.py` | `(uci, ipset, iproute, service_ctl, policy, ssh)` — VPN assignment; discovery → `modules/devices` `RouterDeviceInventory(uci, iproute, service_ctl, ssh)` |
-| `RouterWireguard` | `router/facades/wireguard.py` | `(uci, service_ctl, alloc_tunnel_id, ssh)` |
-| `RouterOpenvpn` | `router/facades/openvpn.py` | `(uci, service_ctl, alloc_tunnel_id, ssh)` |
-| `RouterProtonWG` | `router/facades/proton_wg.py` | `(uci, ipset, iptables, iproute, service_ctl, alloc_tunnel_id, ssh)` |
+| `RouterPolicy` | `modules/vpn_routing/adapters/outbound/router_policy.py` | `(uci, ssh)` |
+| `RouterTunnel` | `modules/vpn_routing/adapters/outbound/router_tunnel.py` | `(uci, service_ctl, ssh)` |
+| `RouterFirewall` | `modules/vpn_routing/adapters/outbound/router_firewall.py` | `(uci, ipset, service_ctl, ssh)` |
+| `RouterDevices` | `modules/vpn_routing/adapters/outbound/router_assignments.py` | `(uci, ipset, iproute, service_ctl, policy, ssh)` — VPN assignment; discovery → `modules/devices` `RouterDeviceInventory(uci, iproute, service_ctl, ssh)` |
+| `RouterWireguard` | `modules/vpn_routing/adapters/outbound/router_wireguard.py` | `(uci, service_ctl, alloc_tunnel_id, ssh)` |
+| `RouterOpenvpn` | `modules/vpn_routing/adapters/outbound/router_openvpn.py` | `(uci, service_ctl, alloc_tunnel_id, ssh)` |
+| `RouterProtonWG` | `modules/vpn_routing/adapters/outbound/router_proton_wg.py` | `(uci, ipset, iptables, iproute, service_ctl, alloc_tunnel_id, ssh)` |
 | `RouterAdblock` | `modules/dns_filtering/adapters/outbound/router_adblock.py` | `(uci, ipset, iptables, service_ctl, ssh, ip6tables=None)` |
 | `RouterLanAccess` | `modules/lan_access/adapters/outbound/router_lan_access.py` (built by `modules.lan_access.module.build_router_adapter`) | `(uci, iptables, service_ctl, ssh)` |
 
@@ -111,10 +111,10 @@ Facades are lazy-loaded on first property access — no initialization cost unti
 
 | Module | Purpose |
 |--------|---------|
-| `router/tunnel_id_alloc.py` | `next_tunnel_id(ssh)` — scans route_policy + ipsets + .env files for the next unused ID (300-399) |
-| `router/ipset_ops.py` | `IpsetOps` — centralized proton-wg MAC-based ipset operations (ensure, add, list, reconcile) |
-| `router/noint_sync.py` | NoInternet WAN block — manages `fvpn_noint_ips` ipset + firewall REJECT rule |
-| `router/types.py` | TypedDicts: `WgRouterInfo`, `OvpnRouterInfo`, `ProtonWgRouterInfo`, `TunnelStatus`, `DhcpLease`, `FlintVpnRule` |
+| `shared/router/coordination/tunnel_ids.py` | `next_tunnel_id(ssh)` — scans route_policy + ipsets + .env files for the next unused ID (300-399) |
+| `modules/vpn_routing/adapters/outbound/ipset_ops.py` | `IpsetOps` — centralized proton-wg MAC-based ipset operations (ensure, add, list, reconcile) |
+| `modules/vpn_routing/adapters/outbound/noint_sync.py` | NoInternet WAN block — manages `fvpn_noint_ips` ipset + firewall REJECT rule |
+| `modules/vpn_routing/adapters/outbound/router_types.py` | TypedDicts: `WgRouterInfo`, `OvpnRouterInfo`, `ProtonWgRouterInfo`, `TunnelStatus`, `DhcpLease`, `FlintVpnRule` |
 
 ## Testing Patterns
 

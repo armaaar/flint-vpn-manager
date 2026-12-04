@@ -74,7 +74,7 @@ All Flint VPN Manager artifacts use predictable prefixes so they can be distingu
 
 ### Tunnel slot / ID allocation
 
-`tunnel_id` is a single integer in the range **300–399** used by all three tunnel families to derive ipset names and fwmarks. It is allocated by `next_tunnel_id(ssh)` in [backend/router/tunnel_id_alloc.py](backend/router/tunnel_id_alloc.py#L8-L55), which scans three sources to avoid collisions:
+`tunnel_id` is a single integer in the range **300–399** used by all three tunnel families to derive ipset names and fwmarks. It is allocated by `next_tunnel_id(ssh)` in [backend/shared/router/coordination/tunnel_ids.py](backend/shared/router/coordination/tunnel_ids.py#L8-L55), which scans three sources to avoid collisions:
 
 1. `uci show route_policy | grep tunnel_id=` (kernel WG + OVPN)
 2. `ipset list -n | grep -E '^(pwg_mac_|src_mac_)'` (runtime ipsets)
@@ -192,7 +192,7 @@ Three protocol families use three different mechanisms on the router.
 
 Slots: `wgclient1`..`wgclient5`. Fwmarks `0x1000`..`0x5000`. Tables 100..104. Peer IDs `peer_9001`..`peer_9050`.
 
-**Create** (`RouterWireguard.upload_wireguard_config`, [backend/router/facades/wireguard.py:36-92](backend/router/facades/wireguard.py#L36-L92)):
+**Create** (`RouterWireguard.upload_wireguard_config`, [backend/modules/vpn_routing/adapters/outbound/router_wireguard.py:36-92](backend/modules/vpn_routing/adapters/outbound/router_wireguard.py#L36-L92)):
 ```sh
 # 1. Write peer config
 uci set wireguard.peer_9001=peers
@@ -222,7 +222,7 @@ uci set route_policy.fvpn_rule_9001.from='src_mac_300'
 uci commit route_policy
 ```
 
-**Connect** (`RouterTunnel.bring_tunnel_up`, [backend/router/facades/tunnel.py:28-51](backend/router/facades/tunnel.py#L28-L51)):
+**Connect** (`RouterTunnel.bring_tunnel_up`, [backend/modules/vpn_routing/adapters/outbound/router_tunnel.py:28-51](backend/modules/vpn_routing/adapters/outbound/router_tunnel.py#L28-L51)):
 ```sh
 uci set route_policy.fvpn_rule_9001.enabled='1'
 uci commit route_policy
@@ -237,7 +237,7 @@ uci commit route_policy
 
 **Disconnect**: set `enabled='0'` → `vpn-client restart`. The facade temporarily sets `killswitch='0'` during the restart to avoid devices losing internet.
 
-**Switch server** — zero-flicker hot-swap. The existing interface and key are kept; only the endpoint/peer pubkey change. See `update_wireguard_peer_live` in [backend/router/facades/wireguard.py:94-147](backend/router/facades/wireguard.py#L94-L147):
+**Switch server** — zero-flicker hot-swap. The existing interface and key are kept; only the endpoint/peer pubkey change. See `update_wireguard_peer_live` in [backend/modules/vpn_routing/adapters/outbound/router_wireguard.py:94-147](backend/modules/vpn_routing/adapters/outbound/router_wireguard.py#L94-L147):
 ```sh
 uci set wireguard.peer_9001.private_key='...'
 uci set wireguard.peer_9001.public_key='<NEW>'
@@ -253,7 +253,7 @@ wg set wgclient1 peer <OLD_pubkey> remove
 
 Slots: `ovpnclient1`..`ovpnclient5`. Fwmarks `0xa000`..`0xe000`. Tables 200..204. Client IDs `9051`..`9099` with UCI section name `28216_<N>`.
 
-**Create** ([backend/router/facades/openvpn.py:38-93](backend/router/facades/openvpn.py#L38-L93)):
+**Create** ([backend/modules/vpn_routing/adapters/outbound/router_openvpn.py:38-93](backend/modules/vpn_routing/adapters/outbound/router_openvpn.py#L38-L93)):
 - Creates `/etc/openvpn/profiles/28216_<N>/config.ovpn` and `/etc/openvpn/profiles/28216_<N>/auth/username_password.txt` (chmod 600).
 - Creates `ovpnclient.28216_<N>` UCI section with `group_id='28216'`, `client_id=<N>`, `name`, `path`, `proto`, `client_auth='1'`.
 - Creates `route_policy.fvpn_rule_ovpn_<N>` with `via_type='openvpn'`, `client_id=<N>`, `group_id='28216'`, `from='src_mac_<tunnel_id>'`.
@@ -268,7 +268,7 @@ Slots: `protonwg0`..`protonwg3`. Fwmarks `0x6000`, `0x7000`, `0x9000`, `0xf000`.
 
 **Critical distinction**: proton-wg has **no `route_policy` rule**. It doesn't appear in `get_flint_vpn_rules()`. Kill switch is always-on via a blackhole route. Device assignments are persisted in `.macs` files on the router, not UCI lists.
 
-**Create** (`RouterProtonWG.upload_proton_wg_config`, [backend/router/facades/proton_wg.py:147-205](backend/router/facades/proton_wg.py#L147-L205)):
+**Create** (`RouterProtonWG.upload_proton_wg_config`, [backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py:147-205](backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py#L147-L205)):
 
 Writes three files per tunnel under `/etc/fvpn/protonwg/`:
 - `<iface>.conf` — WireGuard config (Interface+Peer sections).
@@ -287,7 +287,7 @@ Writes three files per tunnel under `/etc/fvpn/protonwg/`:
 - Installs `/etc/init.d/fvpn-protonwg` for boot persistence (see §3.3.1).
 - Writes the GL 4.11 IP-conflict marker `network.<iface>` (`proto=none`, `disabled=1`, `gl_vpn_instance=1`) + `uci commit network; sync`. Without it, kernel WG tunnels connected while the proton-wg tunnel holds `10.2.0.2` stay "connecting" forever. Also ensured on every connect and on unlock, and removed on delete. See proton-wg-internals.md "GL 4.11 IP conflict check".
 
-**Connect** (`start_proton_wg_tunnel`, [backend/router/facades/proton_wg.py:207-312](backend/router/facades/proton_wg.py#L207-L312)):
+**Connect** (`start_proton_wg_tunnel`, [backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py:207-312](backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py#L207-L312)):
 ```sh
 # 1. Sanity check
 [ -x /usr/bin/proton-wg ] || fail
@@ -423,7 +423,7 @@ The blackhole has a higher metric, so while the tunnel interface is up, `default
 
 ### Anonymous section self-healing
 
-When the GL.iNet UI edits a `route_policy` rule it may replace `fvpn_rule_9001` with `@rule[4]`. `RouterPolicy.heal_anonymous_rule_section` ([backend/router/facades/policy.py:61-75](backend/router/facades/policy.py#L61-L75)) calls `uci rename route_policy.@rule[4]=fvpn_rule_9001`. Triggered when the backend sees an anon section whose `group_id` matches `1957` or `28216`.
+When the GL.iNet UI edits a `route_policy` rule it may replace `fvpn_rule_9001` with `@rule[4]`. `RouterPolicy.heal_anonymous_rule_section` ([backend/modules/vpn_routing/adapters/outbound/router_policy.py:61-75](backend/modules/vpn_routing/adapters/outbound/router_policy.py#L61-L75)) calls `uci rename route_policy.@rule[4]=fvpn_rule_9001`. Triggered when the backend sees an anon section whose `group_id` matches `1957` or `28216`.
 
 ### Rule order (display order)
 
@@ -453,7 +453,7 @@ UCI-based: `route_policy.<rule>.killswitch='1'`. vpn-client reads this and inser
 
 **Inspect**: `uci get route_policy.fvpn_rule_9001.killswitch`
 
-**Gotcha**: `bring_tunnel_down` temporarily sets killswitch='0' during the `vpn-client restart` so devices don't lose internet if the user is just stopping the tunnel, then restores it. See [backend/router/facades/tunnel.py:53-77](backend/router/facades/tunnel.py#L53-L77).
+**Gotcha**: `bring_tunnel_down` temporarily sets killswitch='0' during the `vpn-client restart` so devices don't lose internet if the user is just stopping the tunnel, then restores it. See [backend/modules/vpn_routing/adapters/outbound/router_tunnel.py:53-77](backend/modules/vpn_routing/adapters/outbound/router_tunnel.py#L53-L77).
 
 ### Proton-wg
 **Always on.** No UCI flag. Enforced by the blackhole route in the tunnel's table:
@@ -486,7 +486,7 @@ uci commit route_policy
 ipset del src_mac_300 <mac> 2>/dev/null
 ```
 
-Code: `RouterDevices.set_device_vpn` / `remove_device_from_vpn` ([backend/router/facades/devices.py:262-330](backend/router/facades/devices.py#L262-L330)).
+Code: `RouterDevices.set_device_vpn` / `remove_device_from_vpn` ([backend/modules/vpn_routing/adapters/outbound/router_assignments.py:262-330](backend/modules/vpn_routing/adapters/outbound/router_assignments.py#L262-L330)).
 
 **Case sensitivity gotcha**: UCI `del_list` requires exact case match. GL.iNet UI may store upper-case; we store lower-case. `from_mac_tokens()` preserves case.
 
@@ -513,7 +513,7 @@ ipset flush pwg_mac_303
 while IFS= read -r mac; do [ -n "$mac" ] && ipset add pwg_mac_303 "$mac" -exist; done < /etc/fvpn/protonwg/protonwg0.macs
 ```
 
-Code: `RouterProtonWG.{add,remove,write}_tunnel_macs` ([backend/router/facades/proton_wg.py:47-83](backend/router/facades/proton_wg.py#L47-L83)).
+Code: `RouterProtonWG.{add,remove,write}_tunnel_macs` ([backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py:47-83](backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py#L47-L83)).
 
 ### 6.3 Non-VPN (NoVPN / NoInternet) — local store
 
@@ -523,7 +523,7 @@ Only NoInternet propagates to the router (via `fvpn_noint_macs` ipset — see §
 
 ### 6.4 Reconciliation
 
-`RouterDevices.get_device_assignments()` returns `{mac: rule_name}` merged from `route_policy.*.from_mac` across all Flint VPN Manager rules. `remove_device_from_all_vpn` ([backend/router/facades/devices.py:295-329](backend/router/facades/devices.py#L295-L329)) iterates every rule + every `pwg_mac_*` / `src_mac_*` ipset to strip a MAC everywhere.
+`RouterDevices.get_device_assignments()` returns `{mac: rule_name}` merged from `route_policy.*.from_mac` across all Flint VPN Manager rules. `remove_device_from_all_vpn` ([backend/modules/vpn_routing/adapters/outbound/router_assignments.py:295-329](backend/modules/vpn_routing/adapters/outbound/router_assignments.py#L295-L329)) iterates every rule + every `pwg_mac_*` / `src_mac_*` ipset to strip a MAC everywhere.
 
 ---
 
@@ -583,7 +583,7 @@ Section name: `fvpn_<mac-without-colons>`. `get_static_leases()` lists them via 
 
 Assigned devices keep LAN access but cannot reach WAN. Multiple NoInternet profiles can coexist (they're distinguished by local `profile_id`, not by router state).
 
-**Source file**: [backend/router/noint_sync.py](backend/router/noint_sync.py).
+**Source file**: [backend/modules/vpn_routing/adapters/outbound/noint_sync.py](backend/modules/vpn_routing/adapters/outbound/noint_sync.py).
 
 ### Router artifacts
 
@@ -657,7 +657,7 @@ Per-protocol whitelist (validated against Proton's advertised ports):
 Writes to the endpoint: `uci set wireguard.peer_N.end_point='<ip>:<port>'` or the `remote` line in the `.ovpn`.
 
 ### Switch server
-- **Kernel WG**: UCI update + `wg set` on live interface — zero-flicker. See [backend/router/facades/wireguard.py:94-147](backend/router/facades/wireguard.py#L94-L147).
+- **Kernel WG**: UCI update + `wg set` on live interface — zero-flicker. See [backend/modules/vpn_routing/adapters/outbound/router_wireguard.py:94-147](backend/modules/vpn_routing/adapters/outbound/router_wireguard.py#L94-L147).
 - **OpenVPN**: capture `from_mac`, section order, enabled state → delete → recreate → restore → conditionally re-enable.
 - **proton-wg**: rewrite `.conf` + `wg setconf` on live interface.
 
@@ -837,7 +837,7 @@ only reachable *through* the tunnel with the right fwmark. The `@<iface>` suffix
 binds dnsmasq's upstream queries to the tunnel interface so they follow the
 `protonwg<N>` route; with a plain `resolv-file` the queries egress via WAN and
 time out. See `_start_proton_wg_dnsmasq` in
-[backend/router/facades/proton_wg.py](backend/router/facades/proton_wg.py).
+[backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py](backend/modules/vpn_routing/adapters/outbound/router_proton_wg.py).
 
 > **Known inconsistency**: the boot-time init script generated by
 > `ensure_proton_wg_initd()` still writes the older `resolv-file=` form (and
@@ -1049,7 +1049,7 @@ cat /etc/fvpn/lan_access_rules.sh
 
 Allows devices on separate networks (e.g. printer on `fvpn_iot`, phone on `lan`) to discover each other via Bonjour/AirPrint.
 
-Source: `RouterFirewall.setup_mdns_for_networks` ([backend/router/facades/firewall.py:167-253](backend/router/facades/firewall.py#L167-L253)). Runs on unlock and after network create/delete.
+Source: `RouterFirewall.setup_mdns_for_networks` ([backend/modules/vpn_routing/adapters/outbound/router_firewall.py:167-253](backend/modules/vpn_routing/adapters/outbound/router_firewall.py#L167-L253)). Runs on unlock and after network create/delete.
 
 ### Router artifacts
 - **avahi-daemon config**: `/etc/avahi/avahi-daemon.conf`:
@@ -1129,7 +1129,7 @@ All Flint VPN Manager includes use `option reload '1'` — they re-run on `firew
 | `firewall.fvpn_ipv6_mangle` | `/etc/fvpn/ipv6_mangle_rules.sh` | IPv6 mangle MARK rules (§22) |
 | `firewall.fvpn_splitvpn` | `/etc/fvpn/splitvpn_rules.sh` | Split VPN marks/tables/forward rules (see split-vpn-internals.md) |
 
-Registration pattern (`Uci.ensure_firewall_include`, [backend/router/tools/uci.py:125-140](backend/router/tools/uci.py#L125-L140)):
+Registration pattern (`Uci.ensure_firewall_include`, [backend/shared/router/tools/uci.py:125-140](backend/shared/router/tools/uci.py#L125-L140)):
 ```sh
 uci -q get firewall.fvpn_* >/dev/null 2>&1 || (
   uci set firewall.fvpn_* = include && \

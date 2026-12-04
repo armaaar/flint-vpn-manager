@@ -7,12 +7,7 @@
 root_packages =
     shared
     modules
-    services
     routes
-    router
-    vpn
-    background
-    proton_vpn
     mcp_server
 include_external_packages = False
 
@@ -23,12 +18,7 @@ source_modules =
     shared
 forbidden_modules =
     modules
-    services
     routes
-    router
-    vpn
-    background
-    proton_vpn
     mcp_server
 
 [importlinter:contract:module-public-api]
@@ -37,12 +27,7 @@ type = forbidden
 # Going through module.py (which wires its own adapters) is the point.
 allow_indirect_imports = True
 source_modules =
-    services
     routes
-    router
-    vpn
-    background
-    proton_vpn
 forbidden_modules =
     modules.*.domain
     modules.*.application
@@ -74,6 +59,7 @@ containers =
     modules.lan_access
     modules.split_vpn
     modules.vpn_bypass
+    modules.vpn_routing
 
 [importlinter:contract:domain-is-pure]
 name = module domains import no router, transport or legacy code
@@ -84,9 +70,4 @@ forbidden_modules =
     shared.router
     shared.jobs
     shared.persistence
-    services
     routes
-    router
-    vpn
-    background
-    proton_vpn

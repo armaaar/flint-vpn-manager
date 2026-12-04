@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import shared.persistence.profile_store as ps
 import shared.persistence.secrets_manager as sm
-from services.vpn_service import (
+from modules.vpn_routing.application.vpn_service import (
     check_and_auto_restore, ROUTER_BACKUP_PATH,
     backup_local_state_to_router,
 )
@@ -68,7 +68,7 @@ def client(tmp_data):
 @pytest.fixture
 def unlocked_client(client):
     """Test client with session pre-unlocked."""
-    from services.vpn_service import VPNService
+    from modules.vpn_routing.application.vpn_service import VPNService
     c, app_mod = client
     reg = app_mod._reg
     # Setup secrets first
@@ -1173,7 +1173,7 @@ class TestVPNLimits:
 class TestRefreshEndpoint:
     def test_refresh(self, unlocked_client):
         c, _ = unlocked_client
-        with patch("routes.profiles.get_tracker") as mock_tracker:
+        with patch("modules.vpn_routing.adapters.inbound.http_profiles.get_tracker") as mock_tracker:
             mock_tracker.return_value = MagicMock()
             resp = c.post("/api/refresh")
         assert resp.json["success"] is True
@@ -1498,8 +1498,6 @@ class TestProtonWgConnectDisconnect:
         assert resp.status_code == 200
         # Should call ipset_tool, not set_device_vpn
         app_mod._reg.router.devices.set_device_vpn.assert_not_called()
-        # Verify ipset tool-layer calls were made
-        ipset_create_calls = [str(c) for c in app_mod._reg.router.ipset_tool.create.call_args_list]
-        ipset_add_calls = [str(c) for c in app_mod._reg.router.ipset_tool.add.call_args_list]
-        assert any("pwg_mac_303" in s for s in ipset_create_calls)
-        assert any("pwg_mac_303" in s for s in ipset_add_calls)
+        # The proton-wg ipset (router.ipset_ops; its tool calls: test_ipset_ops)
+        app_mod._reg.router.ipset_ops.ensure_and_add.assert_any_call(
+            "pwg_mac_303", "aa:bb:cc:dd:ee:ff")

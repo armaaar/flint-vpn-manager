@@ -36,7 +36,7 @@ def test_group_deleted_while_locked_is_ignored():
 
 
 def test_delete_profile_route_publishes_group_deleted(monkeypatch):
-    import routes.profiles as profiles
+    import modules.vpn_routing.adapters.inbound.http_profiles as profiles
     published = []
     monkeypatch.setattr(profiles.bus, "publish", published.append)
     svc = MagicMock()
@@ -45,7 +45,7 @@ def test_delete_profile_route_publishes_group_deleted(monkeypatch):
     app.register_blueprint(profiles.profiles_bp)
     reg = MagicMock(session_unlocked=True)
     with patch("routes._helpers._registry", reg), \
-            patch("routes.profiles.get_service", return_value=svc):
+            patch("modules.vpn_routing.adapters.inbound.http_profiles.get_service", return_value=svc):
         resp = app.test_client().delete("/api/profiles/g1")
     assert resp.status_code == 200
     assert published == [GroupDeleted("g1")]

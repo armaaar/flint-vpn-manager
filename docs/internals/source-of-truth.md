@@ -92,7 +92,7 @@ the router backup. The capture on/off state is router-canonical: the flag
 
 ## Sync Mechanisms
 
-### `build_profile_list(router, proton, healer, store_data)` — `services/profile_list_builder.py`
+### `build_profile_list(router, proton, healer, store_data)` — `modules/vpn_routing/application/profile_list_builder.py`
 Single function that produces the canonical profile list. Iterates `router.get_flint_vpn_rules()` first, merges in local UI metadata by stable `(vpn_protocol, peer_id|client_id)` key (so renamed sections still match), resolves server info live via `_resolve_server_live(proton, ...)`. Final output is sorted by `display_order`. Detects:
 - **Ghost profiles**: local profile whose router rule was deleted → `_ghost: true`, `health: red`
 - **Orphan profiles**: router rule with no matching local metadata → `_orphan: true`
@@ -101,11 +101,11 @@ Single function that produces the canonical profile list. Iterates `router.get_f
 ### `DevicesService.list_devices()` — `modules/devices/application/service.py`
 Live device list (`domain/devices.compose`). 5-second TTL cache, invalidated by the SSE tick, `AssignmentChanged` and `GroupDeleted`. Hostname fallback: DHCP → gl-clients `name` → MAC.
 
-### `DeviceService.resolve_assignments(store_data)` — `services/device_service.py`
+### `DeviceService.resolve_assignments(store_data)` — `modules/vpn_routing/application/assignment_service.py`
 Merges router VPN assignments (from `from_mac`) with local non-VPN assignments.
 
-### `VPNService.sync_noint_to_router()` — `services/vpn_service.py`
-Delegates to `router/noint_sync.py`'s `sync_noint_to_router`. Manages the `fvpn_noint_ips` ipset + `fvpn_noint_block` firewall rule for NoInternet groups.
+### `VPNService.sync_noint_to_router()` — `modules/vpn_routing/application/vpn_service.py`
+Delegates to `modules/vpn_routing/adapters/outbound/noint_sync.py`'s `sync_noint_to_router`. Manages the `fvpn_noint_ips` ipset + `fvpn_noint_block` firewall rule for NoInternet groups.
 
 ### SSE stream — `api_stream()` in `routes/stream.py`
 Every 10 seconds pushes: `tunnel_health`, `kill_switch`, `profile_names`, `server_info`, `smart_protocol_status`, `devices`. Requires unlock (401 when locked).

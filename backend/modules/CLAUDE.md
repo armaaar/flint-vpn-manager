@@ -62,4 +62,4 @@ modules/<name>/
 | `dns_filtering` | migrated — blocklist settings/download/upload, daily refresh job, re-targets dnsmasq on `GroupChanged` |
 | `split_vpn` | migrated — CRUD, credentials, connect, routing, auto-connect/presence monitor job; reacts to `GroupDeleted`, `AssignmentChanged` |
 | `devices` | migrated — live device list (5s cache), labels, reserved IPs, raw discovery reads for peers; invalidates on `AssignmentChanged`/`GroupDeleted` |
-| `vpn_routing` | still legacy (`services/`, `vpn/`, `router/facades/`, `routes/`, `background/`) |
+| `vpn_routing` | migrated — groups, tunnels, assignment, server selection, profile store backup; exposes `group_directory` lookups + the `RouterAPI` hub; its HTTP routes still use `routes._helpers` until the session area moves |

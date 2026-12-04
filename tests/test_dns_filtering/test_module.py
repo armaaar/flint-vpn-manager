@@ -38,7 +38,7 @@ def test_daily_job_started_and_stopped():
 
 
 def test_vpn_service_sync_publishes_group_changed(monkeypatch):
-    from services.vpn_service import VPNService
+    from modules.vpn_routing.application.vpn_service import VPNService
     from shared.events import bus
     seen = []
     monkeypatch.setattr(bus, "publish", seen.append)

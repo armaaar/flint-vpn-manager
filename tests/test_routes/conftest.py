@@ -17,8 +17,8 @@ def _create_test_app():
     app.config["TESTING"] = True
 
     from routes.auth import auth_bp
-    from routes.profiles import profiles_bp
-    from routes.devices import devices_bp
+    from modules.vpn_routing.adapters.inbound.http_profiles import profiles_bp
+    from modules.vpn_routing.adapters.inbound.http_assignments import devices_bp
     from routes.settings import settings_bp
     from routes.logs import logs_bp
 

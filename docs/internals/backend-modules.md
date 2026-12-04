@@ -33,19 +33,19 @@ Exposes the Flint VPN Manager REST API as 52 MCP tools so a Claude session with 
 
 ## `router/` — Router Communication
 
-### `router/api.py` — SSH transport + facade hub
+### `modules/vpn_routing/adapters/outbound/router_api.py` — SSH transport + facade hub
 SSH transport (Paramiko + key auth, connect/exec/write_file/read_file) plus lazy-loaded properties for two layers: **tool layer** (`uci`, `ipset_tool`, `iptables`, `iproute`, `service_ctl`) and **feature layer** (`policy`, `tunnel`, `firewall`, `devices`, `wireguard`, `openvpn`, `proton_wg`, `lan_access` → the lan_access module's adapter). ~270 lines — pure hub, no business logic.
 
-### `router/types.py` — TypedDicts for router data
+### `modules/vpn_routing/adapters/outbound/router_types.py` — TypedDicts for router data
 `WgRouterInfo`, `OvpnRouterInfo`, `ProtonWgRouterInfo`, `TunnelStatus`, `DhcpLease`, `FlintVpnRule`. Provides IDE autocompletion and type safety for the dicts returned by facades.
 
-### `shared/router/coordination/tunnel_ids.py` — Shared tunnel ID allocator (aliased as `router/tunnel_id_alloc.py`)
+### `shared/router/coordination/tunnel_ids.py` — Shared tunnel ID allocator (aliased as `shared/router/coordination/tunnel_ids.py`)
 `next_tunnel_id(ssh)` scans route_policy, ipsets, and proton-wg `.env` files to find the next unused ID (300-399). Used by RouterWireguard, RouterOpenvpn, and RouterProtonWG.
 
-### `router/ipset_ops.py` — Centralized proton-wg ipset operations
+### `modules/vpn_routing/adapters/outbound/ipset_ops.py` — Centralized proton-wg ipset operations
 All proton-wg MAC-based ipset mutations: `ensure_mac_set()`, `add_mac()`, `list_members()`, `ensure_and_add()`. Also owns `reconcile_proton_wg_members()` (lightweight re-add after vpn-client restart) and `reconcile_proton_wg_full()` (full ipset creation + member population + mangle rule rebuild on app unlock). Delegates to `router.ipset_tool` for actual ipset commands.
 
-### `router/noint_sync.py` — NoInternet WAN block enforcement
+### `modules/vpn_routing/adapters/outbound/noint_sync.py` — NoInternet WAN block enforcement
 Manages the `fvpn_noint_ips` ipset + firewall rule that blocks WAN access for NoInternet groups. Key functions: `sync_noint_to_router()`, `wipe_noint()`. Uses `router.ipset_tool` and `router.uci` for commands.
 
 ### `router/tools/` — Low-level CLI tool wrappers
@@ -77,51 +77,51 @@ One facade per router subsystem. Each receives its tool dependencies via constru
 
 ## `services/` — Business Logic
 
-### `services/vpn_service.py` — Top-level orchestrator facade
+### `modules/vpn_routing/application/vpn_service.py` — Top-level orchestrator facade
 Thin facade (~276 lines) that composes `ProfileService`, `DeviceService` (assignment), `IpsetOps`, `SmartProtocolManager`, and `profile_list_builder` into a unified interface. Owns tunnel control (`connect_profile`, `disconnect_profile`), smart protocol management, cross-cutting sync operations (`sync_adblock_to_router` → publishes `GroupChanged`, handled by the dns_filtering module; `sync_noint_to_router`, ipset reconciliation), and device delegation. All callers (routes, CLI, background threads) use `VPNService` as the single entry point. No Flask dependency.
 
-### `services/profile_service.py` — Profile CRUD and mutations
+### `modules/vpn_routing/application/profile_service.py` — Profile CRUD and mutations
 `ProfileService` handles profile lifecycle: `create_profile`, `update_profile`, `delete_profile`, `change_type`, `switch_server`, `change_protocol`, `reorder_profiles`, `set_guest_profile`. Uses callbacks for cross-cutting concerns (`cancel_smart_fn`, `sync_noint_fn`, `sync_adblock_fn`) following the same pattern as `DeviceService.assign_device()`. Includes DRY helper methods: `_acquire_lock`, `_create_tunnel`, `_teardown_tunnel`, `_reassign_devices`, `_persist_tunnel_update`, `_sync_lan_state`.
 
-### `services/profile_list_builder.py` — Profile list query
+### `modules/vpn_routing/application/profile_list_builder.py` — Profile list query
 Standalone `build_profile_list()` function that merges three data sources (router route_policy rules, local profile_store metadata, live Proton server data) into the canonical profile list for `/api/profiles`. Read-only — no mutation side-effects. Self-heals anonymous `@rule[N]` sections and detects ghost/orphan profiles.
 
-### `services/backup_service.py` — Profile store backup/restore
+### `modules/vpn_routing/application/backup_service.py` — Profile store backup/restore
 `backup_local_state_to_router()` pushes `profile_store.json` to the router wrapped in a `_meta` envelope (timestamp, fingerprint, format version). `check_and_auto_restore()` restores from the router backup on unlock if newer. Silent disaster recovery.
 
-### `services/device_service.py` — Device → group assignment
+### `modules/vpn_routing/application/assignment_service.py` — Device → group assignment
 `DeviceService` resolves (`resolve_assignments`) and writes (`assign_device`) device → group assignments. Listing, labels and reserved IPs live in `modules/devices` (see its `CLAUDE.md`). Assignment logic branches by protocol: kernel WG/OVPN → `router.devices.set_device_vpn()`, proton-wg → `IpsetOps.ensure_and_add()` + local store, non-VPN → local store only.
 
 ---
 
 ## `proton_vpn/` — ProtonVPN Integration
 
-### `proton_vpn/api.py` — ProtonVPN wrapper
+### `modules/vpn_routing/adapters/outbound/proton_api.py` — ProtonVPN wrapper
 Thin synchronous wrapper around `proton-vpn-api-core`. Login (with 2FA), server list, WG/OVPN config generation. WireGuard configs use **persistent-mode certificates** (365-day validity). Each VPN profile gets its own Ed25519 key pair. All VPN options (NetShield, Moderate NAT, NAT-PMP, VPN Accelerator) work with both WireGuard (certificate features) and OpenVPN (username suffixes). See [proton-api-gotchas.md](proton-api-gotchas.md).
 
-### `proton_vpn/server_optimizer.py` — Server scoring and selection
+### `modules/vpn_routing/domain/server_selection.py` — Server scoring and selection
 Pure functions. Ranking: Proton `score` (lower = better) → blacklist filter → favourite boost (30% tolerance) → latency tiebreaker (15% similarity). Key functions: `resolve_scope_to_server()`, `find_better_server()`.
 
-### `proton_vpn/latency_probe.py` — TCP latency measurement
+### `modules/vpn_routing/adapters/outbound/latency_probe.py` — TCP latency measurement
 **Probes always run from the router via SSH** (never locally — host may be behind VPN). Uses `curl -w "%{time_connect}"` because BusyBox `nc` lacks `-z`/`-w`.
 
 ---
 
 ## `vpn/` — Protocol Logic
 
-### `vpn/tunnel_strategy.py` — Protocol-specific tunnel operations
+### `modules/vpn_routing/application/tunnel_strategy.py` — Protocol-specific tunnel operations
 Strategy pattern for tunnel create/delete/connect/disconnect/switch across the three protocol families (kernel WG, proton-wg, OpenVPN). Three concrete strategies implement a shared `TunnelStrategy` ABC; callers obtain the right one via `get_strategy(vpn_protocol)`. See [tunnel-strategy-internals.md](tunnel-strategy-internals.md).
 
-### `vpn/smart_protocol.py` — Automatic protocol fallback
+### `modules/vpn_routing/application/smart_protocol.py` — Automatic protocol fallback
 `SmartProtocolManager` handles non-blocking protocol fallback when a VPN tunnel doesn't connect within 45s. Cycles through WG UDP → WG TCP → WG TLS → OVPN UDP → OVPN TCP. See [smart-protocol.md](smart-protocol.md).
 
-### `vpn/protocol_limits.py` — Protocol slot enforcement
+### `modules/vpn_routing/application/protocol_limits.py` — Protocol slot enforcement
 `MAX_WG_GROUPS=5`, `MAX_OVPN_GROUPS=5`, `MAX_PWG_GROUPS=4`. Two entry points: `check_protocol_slot()` (returns bool) and `require_protocol_slot()` (raises `LimitExceededError`).
 
-### `vpn/profile_healer.py` — Startup self-healing
+### `modules/vpn_routing/application/profile_healer.py` — Startup self-healing
 `ProfileHealer.heal_duplicate_tunnel_ids()` detects proton-wg profiles that share a `tunnel_id` and allocates fresh IDs. Called during `build_profile_list`.
 
-### `vpn/profile_keys.py` — Profile ↔ router key-matching
+### `modules/vpn_routing/domain/profile_keys.py` — Profile ↔ router key-matching
 `local_router_key()` and `router_rule_key()` produce stable `(vpn_protocol, peer_id|client_id)` tuples for matching local profiles to router rules.
 
 ---
@@ -138,8 +138,8 @@ Fernet (AES-128-CBC + HMAC-SHA256) with PBKDF2 key derivation. Stores ProtonVPN 
 
 ## `background/` — Daemon Threads
 
-### `background/auto_optimizer.py` — Background server switcher
+### `modules/vpn_routing/adapters/inbound/auto_optimizer.py` — Background server switcher
 Daemon thread, `_poll_loop` every 60s. Four jobs: (1) server data refresh (~15min loads, ~3h full list), (2) server optimization (daily, `MIN_DWELL_HOURS=6` cooldown), (3) cert renewal (daily, within 30 days of expiry), (4) blocklist update (daily).
 
-### `background/device_tracker.py` — New-device auto-assigner
+### `modules/vpn_routing/adapters/inbound/device_tracker.py` — New-device auto-assigner
 Polls DHCP leases every 30s. Auto-assigns newly-discovered MACs to the guest profile. Maintains in-memory `_known_macs` set and `noint_stale` flag for IP-change detection.

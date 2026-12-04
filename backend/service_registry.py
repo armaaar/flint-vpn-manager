@@ -8,9 +8,7 @@ fields on the registry object instead of patching module-level globals.
 import os
 from typing import Optional
 
-from proton_vpn.api import ProtonAPI
-from router.api import RouterAPI
-from services.vpn_service import VPNService
+from modules.vpn_routing.module import ProtonAPI, RouterAPI, VPNService
 
 
 DEFAULT_SSH_KEY_PATH = "~/.ssh/id_ed25519"

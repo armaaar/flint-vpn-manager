@@ -3,7 +3,7 @@
 - ``config_store`` → ``shared.persistence.secrets_manager.config_store`` (config.json)
 - ``SecretsVault`` → ``shared.persistence.secrets_manager`` unlock/update (secrets.enc)
 - ``sops_credentials`` → ``shared.persistence.sops_store.split_vpn_credentials``
-- ``LegacyGroupDirectory`` → profile store + ``services.group_ipsets`` lookups
+- ``LegacyGroupDirectory`` → profile store + ``modules.vpn_routing.module`` lookups
   (vpn_routing / devices public APIs when they migrate)
 """
 
@@ -42,13 +42,13 @@ class LegacyGroupDirectory:
         return {p["id"]: p for p in ps.load().get("profiles", [])}
 
     def ipsets(self) -> dict[str, str]:
-        from services.group_ipsets import build_group_ipset_map
+        from modules.vpn_routing.module import build_group_ipset_map
         return build_group_ipset_map(self._router)
 
     def members(self) -> dict[str, str]:
-        from services.group_ipsets import resolve_group_members
+        from modules.vpn_routing.module import resolve_group_members
         return resolve_group_members(self._router)
 
     def dnsmasq_ifaces(self) -> dict[str, str]:
-        from services.group_ipsets import build_dnsmasq_iface_map
+        from modules.vpn_routing.module import build_dnsmasq_iface_map
         return build_dnsmasq_iface_map(self._router)

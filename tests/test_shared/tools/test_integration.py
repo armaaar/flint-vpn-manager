@@ -11,7 +11,7 @@ import os
 
 import pytest
 
-from router.api import RouterAPI
+from modules.vpn_routing.adapters.outbound.router_api import RouterAPI
 from shared.router.tools import Uci, Ipset, Iptables, Iproute, ServiceCtl
 
 

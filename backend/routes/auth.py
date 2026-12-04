@@ -9,10 +9,10 @@ from flask import Blueprint, request, jsonify
 import shared.persistence.secrets_manager as sm
 import shared.persistence.profile_store as ps
 from service_registry import registry as _registry
-from services.vpn_service import VPNService
-from services.backup_service import backup_local_state_to_router, check_and_auto_restore
-from background.device_tracker import start_tracker, stop_tracker
-from background.auto_optimizer import start_optimizer, stop_optimizer
+from modules.vpn_routing.module import (
+    VPNService, backup_local_state_to_router, check_and_auto_restore,
+    start_optimizer, start_tracker, stop_optimizer, stop_tracker,
+)
 from routes._helpers import get_proton, get_router, log
 
 auth_bp = Blueprint("auth", __name__)

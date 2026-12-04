@@ -19,10 +19,6 @@ from mcp.server.fastmcp import FastMCP
 from mcp_server.api_client import FlintAPI
 from mcp_server.tools import (
     session,
-    groups,
-    tunnels,
-    servers,
-    devices,
     settings,
     logs,
 )
@@ -32,6 +28,7 @@ from modules.dns_filtering.adapters.inbound import mcp_tools as adblock
 from modules.lan_access.adapters.inbound import mcp_tools as lan_access
 from modules.split_vpn.adapters.inbound import mcp_tools as split_vpn
 from modules.vpn_bypass.adapters.inbound import mcp_tools as vpn_bypass
+from modules.vpn_routing.adapters.inbound import mcp_tools as vpn_routing
 
 BASE_URL = os.environ.get("FLINTVPN_API_URL", "http://localhost:5000")
 
@@ -57,10 +54,7 @@ api = FlintAPI(BASE_URL)
 
 # Register all tool modules
 session.register(mcp, api)
-groups.register(mcp, api)
-tunnels.register(mcp, api)
-servers.register(mcp, api)
-devices.register(mcp, api)
+vpn_routing.register(mcp, api)
 settings.register(mcp, api)
 adblock.register(mcp, api)
 lan_access.register(mcp, api)

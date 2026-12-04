@@ -8,7 +8,7 @@ from flask import Blueprint, Response
 import shared.persistence.profile_store as ps
 from consts import PROFILE_TYPE_VPN
 from service_registry import registry as _registry
-from background.device_tracker import get_tracker
+from modules.vpn_routing.module import get_tracker
 from routes._helpers import get_service, log
 
 stream_bp = Blueprint("stream", __name__)

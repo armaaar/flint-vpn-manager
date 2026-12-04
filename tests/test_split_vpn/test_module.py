@@ -43,14 +43,14 @@ def test_events_reach_service():
 
 
 def test_assign_route_publishes_assignment_changed(monkeypatch):
-    import routes.devices as devices
+    import modules.vpn_routing.adapters.inbound.http_assignments as devices
     from flask import Flask
     seen = []
     monkeypatch.setattr(devices.bus, "publish", seen.append)
     app = Flask(__name__)
     app.register_blueprint(devices.devices_bp)
     with patch("routes._helpers._registry", MagicMock(session_unlocked=True)), \
-            patch("routes.devices.get_service") as gs:
+            patch("modules.vpn_routing.adapters.inbound.http_assignments.get_service") as gs:
         r = app.test_client().put("/api/devices/aa:bb:cc:dd:ee:01/profile", json={"profile_id": "g1"})
     assert r.status_code == 200, r.json
     gs.return_value.assign_device.assert_called_once()

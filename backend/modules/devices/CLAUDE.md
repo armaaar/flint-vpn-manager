@@ -2,7 +2,7 @@
 
 Who is on the LAN, read live from the router every time (never cached on
 disk). Assigning a device to a group is **VPN routing**, not this module
-(`services/device_service.py` until vpn_routing migrates).
+(`modules/vpn_routing/application/assignment_service.py` until vpn_routing migrates).
 
 ## Shape
 

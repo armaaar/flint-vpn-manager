@@ -176,11 +176,11 @@ Everything that sends SSH commands to the GL.iNet Flint 2. Organized in three la
 
 | Layer | Location | Purpose |
 |-------|----------|---------|
-| **SSH Transport** | `router/api.py` | Paramiko SSH connection, `exec()`, `write_file()`, `read_file()` |
+| **SSH Transport** | `modules/vpn_routing/adapters/outbound/router_api.py` | Paramiko SSH connection, `exec()`, `write_file()`, `read_file()` |
 | **Tool Layer** | `router/tools/` | Typed wrappers for UCI, ipset, iptables, iproute2, service control |
 | **Feature Facades** | `router/facades/` | Domain-specific operations (one facade per router subsystem) |
 
-`RouterAPI` in `router/api.py` is the hub — it exposes lazy-loaded properties for both layers. Callers access facades via `router.policy.*`, `router.tunnel.*`, `router.wireguard.*`, etc.
+`RouterAPI` in `modules/vpn_routing/adapters/outbound/router_api.py` is the hub — it exposes lazy-loaded properties for both layers. Callers access facades via `router.policy.*`, `router.tunnel.*`, `router.wireguard.*`, etc.
 
 Each facade declares its tool dependencies in its constructor:
 
@@ -303,7 +303,7 @@ from consts import PROTO_WIREGUARD, HEALTH_GREEN
 | Something a router resource shared by several features needs (dnsmasq, firewall, UCI commits, tunnel IDs) | `shared/router/coordination/` | One owner per shared resource |
 | A new router CLI tool wrapper | `shared/router/tools/` | Tool layer — consistent quoting/idempotency |
 | A new router feature (e.g. QoS) | `router/facades/` | One facade per router subsystem |
-| A new VPN protocol | `vpn/tunnel_strategy.py` + `router/facades/` | Strategy subclass + router facade |
+| A new VPN protocol | `modules/vpn_routing/application/tunnel_strategy.py` + `router/facades/` | Strategy subclass + router facade |
 | Business logic that combines router + Proton | `services/` | Orchestration layer |
 | A new background polling job | `background/` | Daemon threads |
 | A new ProtonVPN API feature | `proton_vpn/` | Proton integration |

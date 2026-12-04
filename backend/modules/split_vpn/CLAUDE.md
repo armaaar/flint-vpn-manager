@@ -19,7 +19,7 @@ routes) for the selected groups; everything else keeps the group's tunnel.
   commands, dnsmasq snippets, presence probe), `runtime_artifacts.py` (local
   pinned archives, `runtime/`), `config_store.py` (`split_vpns`),
   `dns_resolver.py`, `legacy_bridges.py` (secrets vault, SOPS, group
-  lookups via `services/group_ipsets.py` until vpn_routing/devices migrate).
+  lookups via `modules/vpn_routing/application/group_directory.py` until vpn_routing/devices migrate).
 - `module.py` — unlock: load credentials from the session secrets,
   `reapply_all`, start the `split-vpn-monitor` job (60s). Reacts to
   `GroupDeleted` (drop the group) and `AssignmentChanged` (refresh device sets).

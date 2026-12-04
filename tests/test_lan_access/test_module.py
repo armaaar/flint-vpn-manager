@@ -39,7 +39,7 @@ def test_network_change_publishes_event():
 def test_router_api_lan_access_is_the_module_adapter():
     """Legacy readers (``router.lan_access.get_networks()``) get the module's
     adapter, built once over the hub's tools."""
-    from router.api import RouterAPI
+    from modules.vpn_routing.adapters.outbound.router_api import RouterAPI
     from types import SimpleNamespace
     hub = SimpleNamespace(uci=1, iptables=2, service_ctl=3, ip6tables=4)
     with patch("modules.lan_access.module.RouterLanAccess") as Adapter:

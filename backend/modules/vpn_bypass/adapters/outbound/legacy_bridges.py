@@ -1,7 +1,7 @@
 """Temporary bridges into not-yet-migrated legacy code.
 
 - ``config_store`` → ``shared.persistence.secrets_manager.config_store`` (config.json)
-- ``group_ipsets`` → ``services.group_ipsets`` (group → MAC ipset; moves to the
+- ``group_ipsets`` → ``modules.vpn_routing.module`` (group → MAC ipset; moves to the
   vpn_routing module's public API when it migrates)
 """
 
@@ -15,6 +15,6 @@ def config_store():
 
 def group_ipsets(router):
     def lookup() -> dict[str, str]:
-        from services.group_ipsets import build_group_ipset_map
+        from modules.vpn_routing.module import build_group_ipset_map
         return build_group_ipset_map(router)
     return lookup

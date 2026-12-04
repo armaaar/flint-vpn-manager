@@ -4,7 +4,7 @@ How protocol-specific VPN tunnel operations are separated using the Strategy pat
 
 ## Design
 
-`vpn/tunnel_strategy.py` defines an abstract base class `TunnelStrategy` with six operations that every VPN protocol must implement:
+`modules/vpn_routing/application/tunnel_strategy.py` defines an abstract base class `TunnelStrategy` with six operations that every VPN protocol must implement:
 
 | Method | Purpose |
 |--------|---------|
@@ -65,13 +65,13 @@ OpenVPN reads its config once at startup and has no equivalent of `wg set` / `wg
 
 ## Adding a new protocol
 
-1. **Create a new `TunnelStrategy` subclass** in `vpn/tunnel_strategy.py` implementing all six methods.
+1. **Create a new `TunnelStrategy` subclass** in `modules/vpn_routing/application/tunnel_strategy.py` implementing all six methods.
 2. **Add the protocol constant** to `consts.py` (e.g. `PROTO_NEW = "new-protocol"`).
 3. **Register it in `get_strategy()`** — map the new protocol string to your strategy class.
-4. **Add a router facade** in `router/facades/` if the new protocol needs different config upload, health check, or lifecycle commands. Wire it into `router/api.py` as a lazy property.
-5. **Add a slot limit** in `vpn/protocol_limits.py` if the router has a maximum number of simultaneous tunnels for this protocol.
+4. **Add a router facade** in `router/facades/` if the new protocol needs different config upload, health check, or lifecycle commands. Wire it into `modules/vpn_routing/adapters/outbound/router_api.py` as a lazy property.
+5. **Add a slot limit** in `modules/vpn_routing/application/protocol_limits.py` if the router has a maximum number of simultaneous tunnels for this protocol.
 
-No changes needed in `services/vpn_service.py` — it will automatically use the new strategy via `get_strategy()`.
+No changes needed in `modules/vpn_routing/application/vpn_service.py` — it will automatically use the new strategy via `get_strategy()`.
 
 ## Related docs
 

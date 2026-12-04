@@ -4,7 +4,7 @@ from unittest.mock import patch, MagicMock
 
 import pytest
 
-from services.vpn_service import NotFoundError, LimitExceededError, ConflictError
+from modules.vpn_routing.application.vpn_service import NotFoundError, LimitExceededError, ConflictError
 
 
 class TestGetProfiles:
@@ -158,7 +158,7 @@ class TestSetGuest:
 
 class TestRefresh:
     def test_refresh(self, client, mock_registry):
-        with patch("routes.profiles.get_tracker") as mock_get_tracker:
+        with patch("modules.vpn_routing.adapters.inbound.http_profiles.get_tracker") as mock_get_tracker:
             mock_get_tracker.return_value = MagicMock()
             mock_registry.get_service.return_value.proton.is_logged_in = True
             mock_registry.get_service.return_value.proton.server_list_expired = False

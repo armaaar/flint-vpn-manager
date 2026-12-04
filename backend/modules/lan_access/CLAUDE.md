@@ -41,3 +41,9 @@ details: `docs/internals/router-features-translation.md` (LAN sections) and
 - VPN-marked FORWARD accepts are per VPN egress interface
   (`vpn_egress_accept_rules`); never a blanket mark accept — it defeats zone
   isolation.
+- WiFi: compute `BssidNum` and `ra<N>`/`rax<N>` **per radio** from UCI
+  (`_RADIOS`). The radios differ since firmware 4.11 (mesh AP on 5G).
+- Only app-created networks (`fvpn_*`) may be deleted; GL's own networks use
+  anonymous firewall sections the delete code can't clean.
+- Every app network must be in `route_policy.global.append_source_if`
+  (`sync_vpn_source_ifs`) or its devices never reach VPN routing.

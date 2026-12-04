@@ -76,12 +76,11 @@ def build_modules() -> list:
 def legacy_blueprints() -> list:
     """Blueprints of areas not yet migrated into modules."""
     from routes.auth import auth_bp
-    from routes.devices import devices_bp
     from routes.logs import logs_bp
-    from routes.profiles import profiles_bp
+    from modules.vpn_routing.module import blueprints as vpn_routing_blueprints
     from routes.settings import settings_bp
     from routes.stream import stream_bp
-    return [auth_bp, profiles_bp, devices_bp, settings_bp, stream_bp,
+    return [auth_bp, *vpn_routing_blueprints(), settings_bp, stream_bp,
             logs_bp]
 
 
