@@ -1,14 +1,56 @@
 # Backend Package Structure
 
-The backend is organized into 9 packages, each with a single responsibility. This document explains what each package owns, how packages depend on each other, and how to find the right place for new code.
+The backend is a **modular monolith** in transition
+([ADR 0001](../adr/0001-modular-monolith-hexagonal.md)):
+
+- `modules/<name>/` — bounded-context modules, hexagonal inside (domain /
+  application + ports / adapters). Today: `activity`. Rules:
+  [backend/modules/CLAUDE.md](../../backend/modules/CLAUDE.md).
+- `shared/` — the shared kernel: SSH transport + `CommandGuard`, generic CLI
+  tools, router-resource coordinators, `Module` protocol, `BackgroundJob`.
+  Rules: [backend/shared/CLAUDE.md](../../backend/shared/CLAUDE.md).
+- `composition.py` — builds the module list; the registry calls each
+  module's `on_unlock`/`on_lock` and `app.py` registers its blueprint.
+- **Legacy packages** (`routes`, `router`, `services`, `vpn`, `persistence`,
+  `background`, `proton_vpn`) — the original layer-per-technology layout,
+  described below. They migrate into modules one at a time (plan order:
+  `vpn_bypass` → `lan_access` → `dns_filtering` → `split_vpn` → `devices` →
+  `vpn_routing`); until then modules reach them only through
+  `adapters/outbound/legacy_*.py` bridges.
+
+Import rules are enforced by `.importlinter` (run by `tests/architecture`):
+`shared` imports no module or legacy package; code outside a module imports
+only its `module.py` (the MCP server only its `adapters/inbound/mcp_tools`);
+inside a module `adapters → application → domain`; a domain never imports
+`shared.router`, jobs or legacy packages.
+
+This document still describes the legacy packages in detail, since most code
+lives there.
 
 ## Directory Layout
 
 ```
 backend/
 ├── app.py                          # Flask entry point (~84 lines: logging + blueprint registration)
+├── composition.py                  # build_modules(): the module list (composition root, grows in Phase 3)
 ├── consts.py                       # Shared constants (protocols, profile types, health states)
 ├── service_registry.py             # Runtime singleton lifecycle (RouterAPI, ProtonAPI, VPNService, LanAccessService)
+│
+├── shared/                         # Shared kernel (see backend/shared/CLAUDE.md)
+│   ├── module.py                   # Module protocol + UnlockContext
+│   ├── jobs.py                     # BackgroundJob (interval daemon thread)
+│   └── router/
+│       ├── ssh.py                  # RouterSsh: exec / exec_bytes / atomic read+write, never re-sends
+│       ├── guard.py                # CommandGuard: refuses network restart, rtp2.sh, ifup, conntrack -D …
+│       ├── tools/                  # uci, ipset, iptables, iproute, service_ctl, wg_show, files, procd
+│       └── coordination/           # one owner per shared resource: uci_lock, tunnel_ids, dnsmasq
+│
+├── modules/                        # Bounded contexts (see backend/modules/CLAUDE.md)
+│   └── activity/                   # per-device DNS / connection / usage history (DuckDB)
+│       ├── module.py               # public API + wiring (ActivityModule)
+│       ├── domain/                 # pure parsers, attribution, ingest
+│       ├── application/            # use cases + ports.py
+│       └── adapters/{inbound,outbound}/  # http, mcp_tools / router, DuckDB, classifiers, DB-IP
 │
 ├── routes/                         # Flask route blueprints (no business logic)
 │   ├── __init__.py
@@ -25,10 +67,10 @@ backend/
 ├── router/                         # Everything that talks to the router via SSH
 │   ├── api.py                      # SSH transport + lazy facade/tool hub (~270 lines)
 │   ├── types.py                    # TypedDicts (WgRouterInfo, TunnelStatus, etc.)
-│   ├── tunnel_id_alloc.py          # Shared tunnel ID allocator (300–399 range)
+│   ├── tunnel_id_alloc.py          # alias of shared/router/coordination/tunnel_ids.py
 │   ├── ipset_ops.py                # Proton-wg MAC-based ipset operations
 │   ├── noint_sync.py               # NoInternet WAN block enforcement
-│   ├── tools/                      # Low-level CLI tool wrappers
+│   ├── tools/                      # sys.modules aliases of shared/router/tools (import from shared)
 │   │   ├── __init__.py             # SshExecutor protocol + re-exports
 │   │   ├── uci.py                  # UCI config management
 │   │   ├── ipset.py                # Kernel ipset operations
@@ -94,7 +136,10 @@ backend/
         └── logs.py                  # list, read, clear
 ```
 
-## Package Dependency Graph
+## Package Dependency Graph (legacy packages)
+
+`modules/*` sit beside `services` and may depend on `shared` and (through
+`legacy_*` bridges only) on legacy packages; `shared` depends on nothing.
 
 ```
                     ┌──────────┐
@@ -227,9 +272,16 @@ Long-running background tasks that poll for changes.
 ## Import Conventions
 
 ```python
-# Router package
+# Shared kernel (new code)
+from shared.router.tools.uci import Uci
+from shared.router.coordination import DnsmasqInstances
+from shared.jobs import BackgroundJob
+
+# A module — only through its public module.py
+from modules.activity.module import ActivityModule
+
+# Router package (legacy)
 from router.api import RouterAPI
-from router.tools.uci import Uci
 from router.facades.policy import RouterPolicy
 
 # Services
@@ -256,7 +308,9 @@ from consts import PROTO_WIREGUARD, HEALTH_GREEN
 
 | You're adding... | Put it in... | Why |
 |-----------------|-------------|-----|
-| A new router CLI tool wrapper | `router/tools/` | Tool layer — consistent quoting/idempotency |
+| A new feature area (own data, rules, router artifacts) | a new `modules/<name>/` | Bounded context — see `backend/modules/CLAUDE.md` |
+| Something a router resource shared by several features needs (dnsmasq, firewall, UCI commits, tunnel IDs) | `shared/router/coordination/` | One owner per shared resource |
+| A new router CLI tool wrapper | `shared/router/tools/` | Tool layer — consistent quoting/idempotency |
 | A new router feature (e.g. QoS) | `router/facades/` | One facade per router subsystem |
 | A new VPN protocol | `vpn/tunnel_strategy.py` + `router/facades/` | Strategy subclass + router facade |
 | Business logic that combines router + Proton | `services/` | Orchestration layer |
@@ -271,6 +325,9 @@ Tests mirror the source structure, organized into subdirectories by layer:
 
 ```
 tests/
+├── architecture/                   # import-linter contracts (.importlinter)
+├── test_shared/                    # RouterSsh, CommandGuard, tools, coordinators, jobs
+├── test_activity/                  # activity module: domain, use cases (in-memory fakes), adapters, routes
 ├── conftest.py                     # Shared fixtures (tmp_data_dir)
 ├── test_app.py                     # Flask endpoint tests (legacy)
 ├── test_router_api.py              # RouterAPI integration tests
@@ -319,4 +376,7 @@ tests/
     └── test_logs.py
 ```
 
-Tests marked `@pytest.mark.integration` require a live router connection and are excluded from normal runs.
+Tests marked `@pytest.mark.integration` require a live router connection
+(they create WG peers and restart vpn-client) and are excluded by
+`pytest.ini` (`-m "not integration"`). Run them only on purpose with
+`pytest -m integration`.

@@ -1,6 +1,16 @@
 # Backend Modules
 
-Detailed descriptions of every module in the backend. For the package layout and dependency graph, see [backend-structure.md](backend-structure.md).
+Detailed descriptions of the legacy Python modules (files) in the backend. For the package layout and dependency graph, see [backend-structure.md](backend-structure.md).
+
+Bounded-context **modules** (`backend/modules/<name>/`) are documented in
+their own `CLAUDE.md` and internals doc. Today: `activity` →
+[activity-internals.md](activity-internals.md). Shared kernel
+(`backend/shared/`) → [backend/shared/CLAUDE.md](../../backend/shared/CLAUDE.md).
+
+### `composition.py` — composition root
+`build_modules()` returns the module list (`ActivityModule`). The registry
+calls each module's `on_unlock(ctx)` / `on_lock()` from `routes.auth`, and
+`app.py` registers each module's blueprint.
 
 ## Top-Level Modules
 
@@ -26,7 +36,7 @@ SSH transport (Paramiko + key auth, connect/exec/write_file/read_file) plus lazy
 ### `router/types.py` — TypedDicts for router data
 `WgRouterInfo`, `OvpnRouterInfo`, `ProtonWgRouterInfo`, `TunnelStatus`, `DhcpLease`, `FlintVpnRule`. Provides IDE autocompletion and type safety for the dicts returned by facades.
 
-### `router/tunnel_id_alloc.py` — Shared tunnel ID allocator
+### `shared/router/coordination/tunnel_ids.py` — Shared tunnel ID allocator (aliased as `router/tunnel_id_alloc.py`)
 `next_tunnel_id(ssh)` scans route_policy, ipsets, and proton-wg `.env` files to find the next unused ID (300-399). Used by RouterWireguard, RouterOpenvpn, and RouterProtonWG.
 
 ### `router/ipset_ops.py` — Centralized proton-wg ipset operations

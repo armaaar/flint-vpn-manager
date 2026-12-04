@@ -9,20 +9,42 @@ Feature Facades   router/facades/policy, tunnel, devices,
                   wireguard, openvpn, proton_wg,
                   adblock, lan_access, firewall
                   ↓ calls tool methods + raw ssh.exec()
-Tool Layer        router/tools/uci, ipset, iptables, iproute, service_ctl
+Tool Layer        shared/router/tools/uci, ipset, iptables, iproute, service_ctl,
+                  wg_show, files, procd   (router/tools/* are aliases)
                   ↓ calls ssh.exec()
-SSH Transport     router/api.py — exec(), write_file(), read_file()
+SSH Transport     shared/router/ssh.py (RouterSsh) + guard.py (CommandGuard)
+                  router/api.py (RouterAPI) subclasses it as the facade hub
 ```
 
-All three layers live inside the `router/` package. External callers (services, background threads) import only `from router.api import RouterAPI` and access everything via `router.policy.*`, `router.tunnel.*`, etc.
+Facades live in the legacy `router/` package; transport and tools live in the
+shared kernel (`backend/shared/`, rules in its `CLAUDE.md`). Legacy callers
+(services, background threads) import `from router.api import RouterAPI`
+and access everything via `router.policy.*`, `router.tunnel.*`, etc. Modules
+(`backend/modules/*`) get the `RouterAPI` through `UnlockContext` and use
+only its transport, `shared` tools and `shared/router/coordination`.
 
-## SSH Transport (`router/api.py`)
+## SSH Transport (`shared/router/ssh.py`, `router/api.py`)
 
-`RouterAPI` manages the Paramiko SSH connection: `connect()`, `disconnect()`, `exec(command)`, `write_file(path, content)`, `read_file(path)`. It auto-reconnects on connection loss and exposes lazy-loaded properties for both the tool layer and feature layer.
+`RouterSsh` manages the Paramiko connection: `connect()`, `disconnect()`,
+`exec(command)`, `exec_bytes(command)`, `write_file(path, content)`,
+`read_file(path)`.
 
-**~270 lines** — pure hub, no business logic. Tool and facade objects are created on first access and cached for the lifetime of the SSH session.
+- Only connect/reconnect is locked; commands run concurrently.
+- `CommandGuard` refuses forbidden commands (network reload/restart,
+  firewall restart, `rtp2.sh`, `ifup`/`ifdown`, `conntrack -D|-F`) before
+  they are sent.
+- **A command is never re-sent.** Reconnect-and-retry happens only when the
+  channel failed to open. Once a command is sent, a timeout or a dropped
+  connection raises — re-sending a `vpn-client restart` that was still
+  running once left half-created tunnels behind. The read timeout has an
+  idle ceiling of `LONG_COMMAND_IDLE` (900s).
+- Writes are atomic (hidden temp sibling + `mv`).
 
-## Tool Layer (`router/tools/`)
+`RouterAPI(RouterSsh)` is the hub: no business logic. It exposes
+lazy-loaded tool and facade objects, created on first access and cached
+for the lifetime of the SSH session.
+
+## Tool Layer (`shared/router/tools/`)
 
 Five classes that wrap the router's CLI tools with consistent quoting, error handling, and idempotency. Each takes an `SshExecutor` (anything with `exec/write_file/read_file` — typically `RouterAPI`) and produces properly constructed shell commands.
 
