@@ -40,14 +40,14 @@ test.describe('Device Management', () => {
     await expect(page.locator('.modal')).toBeVisible({ timeout: 5_000 });
 
     await expect(page.locator('.modal-footer .btn-primary')).toBeVisible();
-    await expect(page.locator('.modal-footer .btn-outline')).toBeVisible();
+    await expect(page.locator('.modal-footer').getByRole('button', { name: 'Cancel' })).toBeVisible();
   });
 
   test('cancel device modal closes without changes', async ({ page }) => {
     await page.locator('.unassigned-chip').first().click();
     await expect(page.locator('.modal')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('.modal-footer .btn-outline').click();
+    await page.locator('.modal-footer').getByRole('button', { name: 'Cancel' }).click();
     await expect(page.locator('.modal')).not.toBeVisible();
   });
 
@@ -66,7 +66,7 @@ test.describe('Device Management', () => {
     // Several devices have private MACs based on the snapshot
     const privateBadge = page.locator('.badge-random').first();
     await expect(privateBadge).toBeVisible({ timeout: 10_000 });
-    await expect(privateBadge).toContainText('Private MAC');
+    await expect(privateBadge).toHaveAttribute('title', /Private\/randomized MAC/);
   });
 
   test('unassigned section shows device count', async ({ page }) => {

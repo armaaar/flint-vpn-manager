@@ -1,17 +1,37 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { unlockApp, API_BASE } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
 
+// This suite runs against the live app: never touch exceptions that existed
+// before it started (they are the user's real bypass rules).
+let preexisting = new Set<string>();
+
+async function deleteTestExceptions(request: APIRequestContext) {
+  const data = await (await request.get(`${API_BASE}/api/vpn-bypass`)).json();
+  for (const exc of data.exceptions || []) {
+    if (!preexisting.has(exc.id)) {
+      await request.delete(`${API_BASE}/api/vpn-bypass/exceptions/${exc.id}`);
+    }
+  }
+}
+
+const card = (page: Page, name: string) =>
+  page.locator('.exception-card', { has: page.locator(`.exc-name:has-text("${name}")`) });
+
 test.describe('VPN Bypass Page', () => {
+  test.beforeAll(async ({ request }) => {
+    const data = await (await request.get(`${API_BASE}/api/vpn-bypass`)).json();
+    preexisting = new Set((data.exceptions || []).map((e: { id: string }) => e.id));
+  });
+
+  test.afterAll(async ({ request }) => {
+    await deleteTestExceptions(request);
+  });
+
   test.beforeEach(async ({ page }) => {
     await unlockApp(page);
-    // Clean up any leftover exceptions from previous test runs
-    const res = await page.request.get(`${API_BASE}/api/vpn-bypass`);
-    const data = await res.json();
-    for (const exc of data.exceptions || []) {
-      await page.request.delete(`${API_BASE}/api/vpn-bypass/exceptions/${exc.id}`);
-    }
+    await deleteTestExceptions(page.request);
     // Navigate to bypass page
     await page.locator('.sidebar-nav a:has-text("VPN Bypass")').click();
     await expect(page.locator('.bypass-page')).toBeVisible({ timeout: 10_000 });
@@ -23,12 +43,13 @@ test.describe('VPN Bypass Page', () => {
   });
 
   test('shows empty state when no exceptions', async ({ page }) => {
+    test.skip(preexisting.size > 0, 'the live app has real exceptions');
     await expect(page.locator('text=No bypass exceptions yet')).toBeVisible();
   });
 
   test('shows preset cards', async ({ page }) => {
-    await expect(page.locator('text=League of Legends')).toBeVisible();
-    await expect(page.locator('text=Valorant')).toBeVisible();
+    await expect(page.locator('.preset-card', { hasText: 'League of Legends' })).toBeVisible();
+    await expect(page.locator('.preset-card', { hasText: 'Valorant' })).toBeVisible();
   });
 
   test('back button navigates to dashboard', async ({ page }) => {
@@ -70,15 +91,15 @@ test.describe('VPN Bypass Page', () => {
   test('create global exception from LoL preset', async ({ page }) => {
     await page.locator('button:has-text("Add Exception")').click();
     await page.locator('button:has-text("League of Legends")').first().click();
+    await page.locator('input[placeholder="e.g. League of Legends"]').fill('E2E LoL');
     await page.locator('button:has-text("Create Exception")').click();
 
     // Modal should close and exception should appear
     await expect(page.locator('h3:has-text("Add Bypass Exception")')).not.toBeVisible();
-    // Exception card should show
-    await expect(page.locator('.exception-card').first()).toBeVisible({ timeout: 5_000 });
-    await expect(page.locator('.exc-name:has-text("League of Legends")')).toBeVisible();
-    await expect(page.locator('.scope-badge:has-text("Global")').first()).toBeVisible();
-    await expect(page.locator('.preset-tag:has-text("Preset")').first()).toBeVisible();
+    const created = card(page, 'E2E LoL');
+    await expect(created).toBeVisible({ timeout: 5_000 });
+    await expect(created.locator('.scope-badge:has-text("Global")')).toBeVisible();
+    await expect(created.locator('.preset-tag:has-text("Preset")')).toBeVisible();
   });
 
   test('expand exception shows rule details', async ({ page }) => {
@@ -90,12 +111,13 @@ test.describe('VPN Bypass Page', () => {
     await expect(page.locator('.bypass-page')).toBeVisible({ timeout: 5_000 });
 
     // Click to expand
-    await page.locator('.exc-header').first().click();
+    const expand = card(page, 'Test Expand');
+    await expand.locator('.exc-header').click();
     // Should show rule details
-    await expect(page.locator('.exc-details')).toBeVisible();
-    await expect(page.locator('.rule-type:has-text("CIDR")').first()).toBeVisible();
-    await expect(page.locator('.rule-type:has-text("DOMAIN")').first()).toBeVisible();
-    await expect(page.locator('.rule-value:has-text("riotgames.com")').first()).toBeVisible();
+    await expect(expand.locator('.exc-details')).toBeVisible();
+    await expect(expand.locator('.rule-type:has-text("CIDR")').first()).toBeVisible();
+    await expect(expand.locator('.rule-type:has-text("DOMAIN")').first()).toBeVisible();
+    await expect(expand.locator('.rule-value:has-text("riotgames.com")').first()).toBeVisible();
   });
 
   test('toggle exception disables it', async ({ page }) => {
@@ -107,12 +129,13 @@ test.describe('VPN Bypass Page', () => {
     await expect(page.locator('.bypass-page')).toBeVisible({ timeout: 5_000 });
 
     // Exception should not be dimmed (enabled)
-    await expect(page.locator('.exception-card').first()).toBeVisible();
+    const toggled = card(page, 'Toggle Test');
+    await expect(toggled).toBeVisible();
 
     // Toggle off by clicking the toggle label
-    await page.locator('.exception-card .toggle').first().click();
+    await toggled.locator('.toggle').click();
     // After toggle, the page reloads data — wait for the card to become disabled
-    await expect(page.locator('.exception-card.disabled').first()).toBeVisible({ timeout: 10_000 });
+    await expect(toggled).toHaveClass(/disabled/, { timeout: 10_000 });
   });
 
   test('delete exception removes it', async ({ page }) => {

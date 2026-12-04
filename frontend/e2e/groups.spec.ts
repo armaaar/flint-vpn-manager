@@ -1,7 +1,23 @@
 import { test, expect } from '@playwright/test';
-import { unlockApp, uniqueName, deleteProfileApi } from './helpers';
+import { unlockApp, uniqueName, deleteProfileApi, API_BASE } from './helpers';
+
+// Names of groups the current test creates. Tests run fully parallel, so
+// cleanup must only touch this test's own groups (an afterAll in one worker
+// would delete groups other workers are still using). Runs even when a test
+// fails midway, so nothing is left on the live dashboard.
+const created: string[] = [];
+const track = (name: string) => (created.push(name), name);
 
 test.describe('Group Management', () => {
+  test.afterEach(async ({ request }) => {
+    if (!created.length) return;
+    const groups = await (await request.get(`${API_BASE}/api/profiles`)).json();
+    for (const g of groups) {
+      if (created.includes(g.name)) await request.delete(`${API_BASE}/api/profiles/${g.id}`);
+    }
+    created.length = 0;
+  });
+
   test.beforeEach(async ({ page }) => {
     await unlockApp(page);
     await expect(page.locator('.loading-groups')).not.toBeVisible({ timeout: 15_000 });
@@ -14,7 +30,7 @@ test.describe('Group Management', () => {
   });
 
   test('create NoVPN group and delete it', async ({ page }) => {
-    const groupName = uniqueName('TestNoVPN');
+    const groupName = track(uniqueName('TestNoVPN'));
 
     // Open create modal
     await page.locator('.add-group-btn').click();
@@ -33,7 +49,7 @@ test.describe('Group Management', () => {
 
     // Clean up: open edit modal and delete
     const card = page.locator('.group-card', { has: page.locator(`.group-name:has-text("${groupName}")`) });
-    await card.locator('.group-settings-btn').click();
+    await card.getByTitle('Group settings').click();
     await expect(page.locator('.modal-header h2')).toHaveText('Edit Group');
 
     // Handle the native confirm() dialog
@@ -44,7 +60,7 @@ test.describe('Group Management', () => {
   });
 
   test('create NoInternet group and delete it', async ({ page }) => {
-    const groupName = uniqueName('TestNoInet');
+    const groupName = track(uniqueName('TestNoInet'));
 
     // Create via API for reliability (NoInternet creation involves router sync)
     const res = await page.request.post('http://localhost:5173/api/profiles', {
@@ -60,7 +76,7 @@ test.describe('Group Management', () => {
 
     // Clean up via edit modal
     const card = page.locator('.group-card', { has: page.locator(`.group-name:has-text("${groupName}")`) });
-    await card.locator('.group-settings-btn').click();
+    await card.getByTitle('Group settings').click();
     await expect(page.locator('.modal-header h2')).toHaveText('Edit Group');
     page.once('dialog', dialog => dialog.accept());
     await page.locator('button:has-text("Delete Group")').click();
@@ -69,8 +85,8 @@ test.describe('Group Management', () => {
   });
 
   test('edit group name', async ({ page }) => {
-    const originalName = uniqueName('EditOrig');
-    const newName = uniqueName('EditNew');
+    const originalName = track(uniqueName('EditOrig'));
+    const newName = track(uniqueName('EditNew'));
 
     // Create a group via API for isolation
     const profile = await page.request.post('http://localhost:5173/api/profiles', {
@@ -85,7 +101,7 @@ test.describe('Group Management', () => {
 
     // Open edit modal
     const card = page.locator('.group-card', { has: page.locator(`.group-name:has-text("${originalName}")`) });
-    await card.locator('.group-settings-btn').click();
+    await card.getByTitle('Group settings').click();
     await expect(page.locator('.modal-header h2')).toHaveText('Edit Group');
 
     // Change name

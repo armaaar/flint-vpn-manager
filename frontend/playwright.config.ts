@@ -38,12 +38,13 @@ export default defineConfig({
       name: 'default',
       testIgnore: ['unlock.spec.ts', 'server-picker.spec.ts', 'vpn-group-card.spec.ts', 'lan-access.spec.ts'],
       dependencies: ['unlock'],
+      timeout: 60_000,  // page loads through the Vite dev server can stall on WSL
     },
   ],
   webServer: {
     command: 'npm run dev',
     url: 'http://localhost:5173',
     reuseExistingServer: true,
-    timeout: 10_000,
+    timeout: 30_000,
   },
 });

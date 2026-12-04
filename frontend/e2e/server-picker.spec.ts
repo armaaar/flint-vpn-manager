@@ -2,6 +2,12 @@ import { test, expect } from '@playwright/test';
 import { unlockApp, uniqueName, API_BASE, MASTER_PASSWORD } from './helpers';
 
 let vpnProfileId: string;
+let groupName: string;
+let hasServers = false;
+
+// The created group's card: other (real) groups may be listed first.
+const myCard = (page: import('@playwright/test').Page) =>
+  page.locator('.group-card').filter({ has: page.locator('.group-name', { hasText: groupName }) });
 
 test.describe('Server Picker', () => {
   test.beforeAll(async ({ request }) => {
@@ -16,11 +22,15 @@ test.describe('Server Picker', () => {
 
     const serversRes = await request.get(`${API_BASE}/api/profiles/none/servers`);
     const servers = await serversRes.json();
+    // Not logged into Proton → no server list → nothing to test here.
+    hasServers = serversRes.ok() && Array.isArray(servers) && servers.length > 0;
+    if (!hasServers) return;
     const serverId = servers[0]?.id;
+    groupName = uniqueName('E2E-SP');
 
     const res = await request.post(`${API_BASE}/api/profiles`, {
       data: {
-        name: uniqueName('E2E-SP'),
+        name: groupName,
         type: 'vpn',
         vpn_protocol: 'wireguard',
         server_id: serverId,
@@ -39,14 +49,15 @@ test.describe('Server Picker', () => {
   });
 
   test.beforeEach(async ({ page }) => {
+    test.skip(!hasServers, 'ProtonVPN not logged in: no server list');
     await unlockApp(page);
     await expect(page.locator('.loading-groups')).not.toBeVisible({ timeout: 15_000 });
-    await expect(page.locator('.group-card').first()).toBeVisible({ timeout: 10_000 });
+    await expect(myCard(page)).toBeVisible({ timeout: 10_000 });
   });
 
   async function openServerPicker(page: import('@playwright/test').Page) {
-    await expect(page.locator('.group-server-menu').first()).toBeVisible({ timeout: 15_000 });
-    await page.locator('.group-server-menu').first().click();
+    await expect(myCard(page).locator('.group-server-menu')).toBeVisible({ timeout: 15_000 });
+    await myCard(page).locator('.group-server-menu').click();
     await expect(page.locator('.modal')).toBeVisible({ timeout: 5_000 });
     await expect(page.locator('.dropdown-trigger').first()).toBeVisible({ timeout: 30_000 });
   }

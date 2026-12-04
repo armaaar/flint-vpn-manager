@@ -9,8 +9,8 @@ test.describe('Logs Modal', () => {
   });
 
   test('shows log tabs', async ({ page }) => {
-    const tabs = page.locator('.log-tab');
-    expect(await tabs.count()).toBeGreaterThanOrEqual(1);
+    // The modal opens before /api/logs answers: wait, don't count right away.
+    await expect(page.locator('.log-tab').first()).toBeVisible({ timeout: 10_000 });
   });
 
   test('shows log file sizes', async ({ page }) => {
@@ -24,6 +24,7 @@ test.describe('Logs Modal', () => {
 
   test('switching tabs changes log content', async ({ page }) => {
     const tabs = page.locator('.log-tab');
+    await expect(tabs.first()).toBeVisible({ timeout: 10_000 });
     const tabCount = await tabs.count();
 
     if (tabCount < 2) {
