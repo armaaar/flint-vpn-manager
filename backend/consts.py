@@ -73,7 +73,7 @@ BLOCKLIST_PRESETS = {
 }
 
 # IPv6 dual-stack support
-IPV6_FWD_SCRIPT = "/etc/fvpn/ipv6_forward.sh"
+IPV6_FWD_SCRIPT = "/etc/fvpn/ipv6_forward.sh"  # owner: shared.router.coordination.ipv6_forward
 IPV6_MANGLE_SCRIPT = "/etc/fvpn/ipv6_mangle_rules.sh"
 PROTON_WG_IPV6_ADDR = "2a07:b944::2:2/128"
 PROTON_IPV6_DNS = "2a07:b944::2:1"

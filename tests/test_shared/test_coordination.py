@@ -209,3 +209,29 @@ def test_uci_tool_sequences_take_the_lock():
     u.multi(["uci set a.b=c", "uci commit a"])
     u.ensure_firewall_include("x", "/etc/x.sh")
     assert seen and all(seen)
+
+
+class TestIpv6Forward:
+    def _fw(self, exists):
+        from shared.router.coordination.ipv6_forward import Ipv6Forward
+        ssh, uci = MagicMock(), MagicMock()
+        ssh.exec.side_effect = lambda cmd, **kw: "y" if exists and cmd.startswith("[ -f") else ""
+        return Ipv6Forward(ssh, uci), ssh, uci
+
+    def test_script_lists_tunnel_accepts(self):
+        from shared.router.coordination.ipv6_forward import build_script
+        s = build_script([("0x6000", "protonwg0")])
+        assert "ip6tables -P FORWARD DROP" in s
+        assert s.strip().endswith("--mark 0x6000/0xf000 -o protonwg0 -j ACCEPT")
+
+    def test_unlock_does_not_clobber_selective_script(self):
+        fw, ssh, uci = self._fw(exists=True)
+        fw.ensure_present()
+        ssh.write_file.assert_not_called()
+        uci.ensure_firewall_include.assert_called_once()
+
+    def test_unlock_installs_base_when_missing(self):
+        fw, ssh, uci = self._fw(exists=False)
+        fw.ensure_present()
+        path, body = ssh.write_file.call_args.args
+        assert path == "/etc/fvpn/ipv6_forward.sh" and "-j ACCEPT" in body and "-o " not in body

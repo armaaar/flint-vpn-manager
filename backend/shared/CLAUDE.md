@@ -10,7 +10,7 @@ enforced by `.importlinter` (`tests/architecture`).
 | `router/ssh.py` | `RouterSsh` transport: `exec`, `exec_bytes`, `read_file`, `write_file`, `write_bytes` |
 | `router/guard.py` | `CommandGuard` — refuses forbidden commands before they are sent |
 | `router/tools/` | generic CLI wrappers: `Uci`, `Ipset`, `Iptables`/`Ip6tables`, `Iproute`, `ServiceCtl`, `wg_show`, `Files` (hash-checked deploy), `Procd` (fvpn-* services) |
-| `router/coordination/` | one owner per shared router resource: `uci_transaction`, tunnel IDs, `DnsmasqInstances` |
+| `router/coordination/` | one owner per shared router resource: `uci_transaction`/`uci_atomic`, tunnel IDs, `DnsmasqInstances`, `Ipv6Forward` |
 | `module.py` | `Module` protocol + `UnlockContext` |
 | `jobs.py` | `BackgroundJob` (interval daemon thread) |
 
@@ -45,6 +45,9 @@ enforced by `.importlinter` (`tests/architecture`).
   block other writers for 90s). `Uci.commit/multi/batch*/ensure_firewall_include`
   take it themselves. Re-entrant; only serialises our own threads.
 - **Tunnel IDs (300–399)**: only `coordination.tunnel_ids.next_tunnel_id`.
+- **`/etc/fvpn/ipv6_forward.sh`**: only `coordination.ipv6_forward.Ipv6Forward`
+  (`write(accepts)` from the proton-wg IPv6 rebuild; `ensure_present()` on unlock
+  never overwrites an existing script).
 - **dnsmasq**: `DnsmasqInstances`. GL instances (main `cfgXXXX`,
   `wgclientN`) run in a **procd ujail** that mounts only the UCI
   `logfacility` path writable — a `log-facility=` in a conf-dir snippet
