@@ -1,0 +1,84 @@
+# backend/shared — the shared kernel
+
+Technical plumbing every module may use. **No business rules here**, and
+`shared` must never import `modules` or a legacy package (`services`,
+`router`, `vpn`, `routes`, `background`, `persistence`, `proton_vpn`) —
+enforced by `.importlinter` (`tests/architecture`).
+
+| Path | What |
+|---|---|
+| `router/ssh.py` | `RouterSsh` transport: `exec`, `exec_bytes`, `read_file`, `write_file`, `write_bytes` |
+| `router/guard.py` | `CommandGuard` — refuses forbidden commands before they are sent |
+| `router/tools/` | generic CLI wrappers: `Uci`, `Ipset`, `Iptables`/`Ip6tables`, `Iproute`, `ServiceCtl`, `wg_show`, `Files` (hash-checked deploy), `Procd` (fvpn-* services) |
+| `router/coordination/` | one owner per shared router resource: `uci_transaction`, tunnel IDs, `DnsmasqInstances` |
+| `module.py` | `Module` protocol + `UnlockContext` |
+| `jobs.py` | `BackgroundJob` (interval daemon thread) |
+
+`backend/router/tools/*` and `backend/router/tunnel_id_alloc.py` are
+`sys.modules` aliases of the moved modules — import from `shared` in new code.
+
+## Transport rules
+
+- **CommandGuard** blocks `network reload|restart`, `firewall restart`,
+  `rtp2.sh`, `ifup`/`ifdown`, `conntrack -D|-F`. Opting out takes
+  `exec(..., allow_unsafe=("<rule>",))` plus a comment saying why — today
+  only the new-LAN-bridge `ifup` in `router/facades/lan_access.py` does.
+  Never widen the guard's allow-list to make a test pass.
+- Only connect/reconnect is locked. `exec` runs concurrently — never add a
+  global exec lock (split-VPN connect takes ~180s).
+- Writes are atomic through a hidden `.<name>.fvpn-tmp` sibling (dnsmasq
+  `conf-dir` skips dotfiles) and keep the target's mode (busybox has **no
+  `stat`**: `cp -p` first). Pre-create secret files with `umask 077; : > f`
+  before writing — the mode carries over.
+- The router has **no sftp-server**: ≥1MB writes go via `scp -O`.
+- `exec` raises only when exit≠0 **and** stderr non-empty (legacy contract);
+  `exec_bytes` raises on any non-zero exit.
+- Tests replace `exec` on the instance; `read_file` goes through `self.exec`
+  on purpose. Keep it that way.
+
+## Shared router resources — go through a coordinator
+
+- **UCI staging is global**: a `uci commit X` persists everything anyone
+  staged for X. Hold `uci_transaction()` across the whole set→commit.
+- **Tunnel IDs (300–399)**: only `coordination.tunnel_ids.next_tunnel_id`.
+- **dnsmasq**: `DnsmasqInstances`. GL instances (main `cfgXXXX`,
+  `wgclientN`) run in a **procd ujail** that mounts only the UCI
+  `logfacility` path writable — a `log-facility=` in a conf-dir snippet
+  kills LAN DNS. Query logging = UCI `logqueries`/`logfacility` for GL,
+  config lines for our standalone `protonwgN` (written by the proton-wg
+  facade from `standalone_log_lines()` / `STANDALONE_LOG_SHELL`). The
+  router-side flag `/etc/fvpn/dnsmasq_query_log.on` is the truth.
+  `/etc/init.d/dnsmasq restart` blips DNS for the whole LAN — rate-limited,
+  never from a firewall include. Standalone configs pass `dnsmasq --test`
+  before a restart.
+- Firewall reloads/includes and chain ordering get coordinators in the
+  Phase 2 hazard fixes (`FirewallReloader`, `FirewallIncludes`).
+
+## Router shell rules that bit us (all modules)
+
+- **Never `pgrep -f`/`pkill -f` on a string that also appears in your own
+  command line** (local shell or the remote `sh -c` over SSH) — it matches
+  and kills the shell running it. Kill by PID, by exact process name
+  (`pgrep -x`), by exact `/proc/<pid>/cmdline` match (see
+  `DnsmasqInstances.restart_standalone`), or by namespace.
+- **busybox**: `sleep` takes whole seconds; `timeout` runs binaries, not
+  shell functions; no `stat`, `unshare`, `nc -z`, `date +%N`, `grep -P`.
+  Test generated scripts against busybox (`ssh root@192.168.8.1 sh -n`).
+- Put command *construction* in pure functions so tests assert strings.
+- Every iptables rule we own lives in an `fvpn_*` firewall include
+  (`reload='1'`) so it survives `firewall reload`. `--comment` tags must not
+  contain spaces.
+- Our procd services are named `fvpn-*` (`Procd` refuses anything else).
+
+## fwmark / table map (mask 0xf000)
+
+| Mark | Owner | Table |
+|---|---|---|
+| 0x1000–0x5000 | GL vpn-client (kernel WG / OVPN) | 1001–1005, prio 6000 |
+| 0x6000, 0x7000, 0x9000, 0xf000 | proton-wg | 1006, 1007, 1009, 1015, prio 6000 |
+| 0x8000 | VPN bypass (WAN) | 1008, prio 100 |
+| 0xa000–0xd000 | split VPN slots 0–3 | 1010–1013, prio 90 |
+
+Pick new marks only from what's left, and update this table. The connmark
+is only saved for DNS flows — conntrack entries of normal traffic show
+`mark=0`, so don't derive egress from conntrack marks.

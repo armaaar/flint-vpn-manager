@@ -14,6 +14,8 @@ User-facing docs live at the top of `docs/`. Implementation deep-dives live in `
 - [docs/features-and-specs.md](docs/features-and-specs.md) — Detailed user-facing feature specs
 - [docs/sops-secrets.md](docs/sops-secrets.md) — SOPS-encrypted secrets: master password (auto-unlock), split VPN credentials
 
+**Architecture**: the backend is a modular monolith — `backend/modules/<name>/` (hexagonal bounded contexts) on top of `backend/shared/` (SSH transport + command guard, CLI tools, router-resource coordinators). Read [backend/modules/CLAUDE.md](backend/modules/CLAUDE.md) and [backend/shared/CLAUDE.md](backend/shared/CLAUDE.md) before adding code; decisions live in [docs/adr/](docs/adr/). Import rules are enforced by `.importlinter` (`tests/architecture`).
+
 **Implementation internals** (`docs/internals/`) — **MUST READ before modifying these subsystems**; contain non-obvious constraints, real bugs that were hit, and design decisions that look wrong but are intentional:
 
 - [docs/internals/backend-structure.md](docs/internals/backend-structure.md) — Package layout, dependency graph, import conventions, where to put new code
@@ -76,7 +78,7 @@ cd frontend && npx playwright test --ui                 # E2E with interactive U
 - `/etc/init.d/firewall reload` — safe (~0.22s, WG survives). **NOT** `firewall restart` (re-runs rtp2.sh). See [docs/internals/proton-wg-internals.md](docs/internals/proton-wg-internals.md).
 - `wg show`, `ifstatus`, `ipset list`, `iptables -L -n`, `ubus call gl-clients list/status`, `cat`, `grep`, `ls`, `ps` — read-only
 
-### NEVER run these:
+### NEVER run these (refused in code by `shared/router/guard.py`):
 - `/etc/init.d/network reload` or `restart` — bricks all routing
 - `/etc/init.d/firewall restart` — re-runs `rtp2.sh`, takes locks, deletes our interfaces, corrupts route policy rules
 - `rtp2.sh` directly — same reason
