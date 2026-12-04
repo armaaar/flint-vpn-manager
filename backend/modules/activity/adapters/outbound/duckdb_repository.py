@@ -229,12 +229,17 @@ class DuckDbActivityRepository:
                 "SELECT site FROM site_info WHERE updated_at IS NULL LIMIT ?", [limit]).fetchall()]
 
     def save_classifications(self, rows: list[tuple[str, Optional[Classification]]]) -> None:
-        now = utcnow()
+        if not rows:
+            return
         with self._tx() as cur:
-            for site, c in rows:
-                cur.execute(
-                    "UPDATE site_info SET category = ?, app = ?, source = ?, updated_at = ? WHERE site = ?",
-                    [c.category if c else None, c.app if c else None, c.source if c else None, now, site])
+            cur.execute(
+                "UPDATE site_info SET category = v.category, app = v.app, source = v.source, updated_at = ? "
+                "FROM (SELECT unnest(?::VARCHAR[]) AS site, unnest(?::VARCHAR[]) AS category, "
+                "unnest(?::VARCHAR[]) AS app, unnest(?::VARCHAR[]) AS source) v WHERE site_info.site = v.site",
+                [utcnow(), [r[0] for r in rows],
+                 [r[1].category if r[1] else None for r in rows],
+                 [r[1].app if r[1] else None for r in rows],
+                 [r[1].source if r[1] else None for r in rows]])
 
     def unlocated_ips(self, limit: int) -> list[str]:
         with self._cur() as cur:
@@ -242,19 +247,27 @@ class DuckDbActivityRepository:
                 "SELECT ip FROM ip_info WHERE updated_at IS NULL LIMIT ?", [limit]).fetchall()]
 
     def save_geo(self, rows: list[tuple[str, Optional[Geo]]]) -> None:
-        now = utcnow()
+        if not rows:
+            return
         with self._tx() as cur:
-            for ip, g in rows:
-                cur.execute(
-                    "UPDATE ip_info SET country = ?, city = ?, asn = ?, org = ?, updated_at = ? WHERE ip = ?",
-                    [g.country if g else None, g.city if g else None, g.asn if g else None,
-                     g.org if g else None, now, ip])
+            cur.execute(
+                "UPDATE ip_info SET country = v.country, city = v.city, asn = v.asn, org = v.org, updated_at = ? "
+                "FROM (SELECT unnest(?::VARCHAR[]) AS ip, unnest(?::VARCHAR[]) AS country, "
+                "unnest(?::VARCHAR[]) AS city, unnest(?::BIGINT[]) AS asn, unnest(?::VARCHAR[]) AS org) v "
+                "WHERE ip_info.ip = v.ip",
+                [utcnow(), [r[0] for r in rows],
+                 [r[1].country if r[1] else None for r in rows],
+                 [r[1].city if r[1] else None for r in rows],
+                 [r[1].asn if r[1] else None for r in rows],
+                 [r[1].org if r[1] else None for r in rows]])
 
-    def reset_enrichment(self) -> None:
-        """Mark every label stale so the next refresh re-labels history."""
+    def reset_enrichment(self, sites: bool = True, ips: bool = True) -> None:
+        """Mark labels stale so the next run re-labels history (after a data refresh)."""
         with self._tx() as cur:
-            cur.execute("UPDATE site_info SET updated_at = NULL")
-            cur.execute("UPDATE ip_info SET updated_at = NULL")
+            if sites:
+                cur.execute("UPDATE site_info SET updated_at = NULL")
+            if ips:
+                cur.execute("UPDATE ip_info SET updated_at = NULL")
 
     # ── Queries ──────────────────────────────────────────────────────────
 

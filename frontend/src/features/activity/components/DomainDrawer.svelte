@@ -73,6 +73,7 @@
             {/each}
           </tbody>
         </table>
+        {#if detail.ips.some(i => i.country)}<a class="attr" href="https://db-ip.com" target="_blank" rel="noopener">IP geolocation by DB-IP</a>{/if}
       </section>
     {/if}
   </aside>
@@ -95,6 +96,7 @@
   .mono { font-family: var(--font-mono); font-size: .72rem; }
   .num { text-align: right; white-space: nowrap; }
   .org { color: var(--fg3); }
+  .attr { display: block; margin: 8px 0 0 8px; font-size: .68rem; color: var(--fg3); text-decoration: none; }
   .muted { color: var(--fg3); font-size: .82rem; padding: 8px; }
   .error { color: var(--red); font-size: .82rem; }
 </style>

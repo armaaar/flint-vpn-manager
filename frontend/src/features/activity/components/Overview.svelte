@@ -102,6 +102,7 @@
       <section class="card">
         <h4>Server countries · by data</h4>
         <BarList items={countries.map(c => ({ key: String(c.country), label: String(c.country), icon: flag(String(c.country)), value: Number(c.bytes || 0) }))} format={formatBytes} />
+        <a class="attr" href="https://db-ip.com" target="_blank" rel="noopener">IP geolocation by DB-IP</a>
       </section>
     {/if}
   </div>
@@ -145,5 +146,7 @@
   .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; margin-bottom: 14px; }
   .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-bottom: 14px; }
   .card { background: var(--surface); border-radius: var(--radius); padding: 14px; min-width: 0; }
+  .attr { display: block; margin-top: 8px; font-size: .68rem; color: var(--fg3); text-decoration: none; }
+  .attr:hover { color: var(--fg2); }
   h4 { font-size: .75rem; text-transform: uppercase; letter-spacing: .4px; color: var(--fg3); font-weight: 500; margin: 0 0 10px; }
 </style>

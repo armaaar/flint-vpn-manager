@@ -15,7 +15,8 @@ from modules.activity.domain.model import utcnow
 
 log = logging.getLogger("flintvpn")
 
-DATA_REFRESH_EVERY = timedelta(days=30)
+# How often to ask the sources to refresh; each adapter skips while its data is fresh.
+DATA_REFRESH_EVERY = timedelta(days=1)
 BATCH = 5000
 
 
@@ -31,9 +32,10 @@ class RefreshEnrichment:
     def run(self) -> dict:
         now = self._clock()
         if self._last_data_refresh is None or now - self._last_data_refresh > DATA_REFRESH_EVERY:
-            for name, src in (("classifier", self._classifier), ("geo", self._geo)):
+            for name, src, side in (("classifier", self._classifier, "sites"), ("geo", self._geo, "ips")):
                 try:
-                    src.refresh()
+                    if src.refresh():   # True = new data installed → re-label history
+                        self._repo.reset_enrichment(**{"sites": side == "sites", "ips": side == "ips"})
                 except Exception as e:
                     log.warning(f"Activity: {name} data refresh failed: {e}")
             self._last_data_refresh = now

@@ -8,6 +8,7 @@ on the router into DuckDB. See ``CLAUDE.md`` and
 from __future__ import annotations
 
 import logging
+import shlex
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,7 +17,8 @@ from typing import Optional
 from modules.activity.adapters.inbound.http import create_blueprint
 from modules.activity.adapters.outbound.duckdb_repository import DuckDbActivityRepository
 from modules.activity.adapters.outbound.legacy_device_directory import LegacyDeviceDirectory
-from modules.activity.adapters.outbound.null_enrichment import NoClassifier, NoGeo
+from modules.activity.adapters.outbound.classifiers import RouterDataClassifier
+from modules.activity.adapters.outbound.dbip_geolocator import DbIpGeoLocator
 from modules.activity.adapters.outbound.router_log_source import RouterActivityLogSource
 from modules.activity.adapters.outbound.site_resolver import TldExtractSiteResolver
 from modules.activity.application.capture import CaptureControl
@@ -49,6 +51,13 @@ class ActivitySession:
         for j in self.jobs:
             if j.name == "activity-collect":
                 j.trigger()
+
+
+def _router_file_reader(router):
+    def read(path: str):
+        data = router.exec_bytes(f"cat {shlex.quote(path)} 2>/dev/null || true", timeout=120)
+        return data or None
+    return read
 
 
 class ActivityModule:
@@ -84,7 +93,11 @@ class ActivityModule:
                 collector=collector,
                 capture=CaptureControl(source, self._repo, collector),
                 queries=ActivityQueries(self._repo, directory),
-                enrichment=RefreshEnrichment(self._repo, NoClassifier(), NoGeo()),
+                enrichment=RefreshEnrichment(
+                    self._repo,
+                    RouterDataClassifier(self._data_dir / "classify", _router_file_reader(router)),
+                    DbIpGeoLocator(self._data_dir / "geo"),
+                ),
             )
             s.jobs = [
                 BackgroundJob("activity-collect", COLLECT_EVERY, collector.run, initial_delay=5),
