@@ -1,10 +1,10 @@
-"""Tests for vpn.totp (RFC 6238 test vectors)."""
+"""Tests for split_vpn domain/totp (RFC 6238 test vectors)."""
 
 import base64
 
 import pytest
 
-from vpn.totp import parse_totp, seconds_left, totp_code
+from modules.split_vpn.domain.totp import parse_totp, seconds_left, totp_code
 
 # RFC 6238 Appendix B secrets (ASCII), 8 digits
 _SHA1 = base64.b32encode(b"12345678901234567890").decode()

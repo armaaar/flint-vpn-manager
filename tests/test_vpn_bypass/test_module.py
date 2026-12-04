@@ -44,7 +44,7 @@ def test_delete_profile_route_publishes_group_deleted(monkeypatch):
     app = Flask(__name__)
     app.register_blueprint(profiles.profiles_bp)
     reg = MagicMock(session_unlocked=True)
-    with patch("routes._helpers._registry", reg), patch("routes.profiles._registry", reg), \
+    with patch("routes._helpers._registry", reg), \
             patch("routes.profiles.get_service", return_value=svc):
         resp = app.test_client().delete("/api/profiles/g1")
     assert resp.status_code == 200

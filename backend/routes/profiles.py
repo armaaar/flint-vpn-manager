@@ -6,7 +6,6 @@ from shared.events import GroupDeleted, bus
 from flask import Blueprint, request, jsonify
 
 import persistence.secrets_manager as sm
-from service_registry import registry as _registry
 from services.vpn_service import (
     NotFoundError, ConflictError, LimitExceededError, NotLoggedInError,
 )
@@ -107,10 +106,6 @@ def api_delete_profile(profile_id):
         get_service().delete_profile(profile_id)
         # Modules react (VPN bypass drops the group from scoped exceptions, …)
         bus.publish(GroupDeleted(profile_id))
-        try:
-            _registry.get_split_vpn_service().on_group_deleted(profile_id)
-        except Exception:
-            pass
         return jsonify({"success": True})
     except NotFoundError:
         return jsonify({"error": "Profile not found"}), 404

@@ -1,5 +1,11 @@
-"""Group → MAC ipset lookup (legacy; becomes part of the vpn_routing module's
-public API when it migrates). Used by VPN bypass and split VPN."""
+"""Group routing lookups (legacy; become part of the vpn_routing / devices
+modules' public APIs when they migrate). Used by VPN bypass, split VPN and
+DNS filtering through their legacy bridges:
+
+- ``build_group_ipset_map``: group → MAC ipset
+- ``build_dnsmasq_iface_map``: group → dnsmasq instance serving its devices
+- ``resolve_group_members``: device MAC → group
+"""
 
 from __future__ import annotations
 
@@ -49,3 +55,41 @@ def build_group_ipset_map(router) -> dict[str, str]:
             pass
 
     return result
+
+
+def build_dnsmasq_iface_map(router) -> dict[str, str]:
+    """profile_id → dnsmasq instance serving that group's devices: ``main``
+    for no-VPN groups, the tunnel interface for VPN groups (proton-wg run
+    their own standalone instance; kernel WG/OVPN the one GL starts for the
+    route_policy ``via`` interface). One SSH call."""
+    import persistence.profile_store as ps
+
+    profiles = ps.load().get("profiles", [])
+    try:
+        rp_rules = router.uci.show("route_policy")
+    except Exception:
+        rp_rules = {}
+    result: dict[str, str] = {}
+    for p in profiles:
+        ptype = p.get("type")
+        if ptype == "no_vpn":
+            result[p["id"]] = "main"
+        elif ptype == "vpn":
+            ri = p.get("router_info") or {}
+            if ri.get("vpn_protocol") in ("wireguard-tcp", "wireguard-tls"):
+                if ri.get("tunnel_name"):
+                    result[p["id"]] = ri["tunnel_name"]
+            else:
+                via = rp_rules.get(ri.get("rule_name", ""), {}).get("via", "")
+                if via and via != "novpn":
+                    result[p["id"]] = via
+    return result
+
+
+def resolve_group_members(router) -> dict[str, str]:
+    """mac → profile_id for every assigned device (kernel WG/OVPN members
+    from route_policy ``from_mac``, which survives a disconnect)."""
+    import persistence.profile_store as ps
+    from router.ipset_ops import IpsetOps
+    from services.device_service import DeviceService
+    return DeviceService(router, IpsetOps(router)).resolve_assignments(ps.load())

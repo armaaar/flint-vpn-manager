@@ -4,7 +4,8 @@ Detailed descriptions of the legacy Python modules (files) in the backend. For t
 
 Bounded-context **modules** (`backend/modules/<name>/`) are documented in
 their own `CLAUDE.md` and internals doc. Today: `activity` →
-[activity-internals.md](activity-internals.md), `vpn_bypass`, `lan_access`, `dns_filtering`
+[activity-internals.md](activity-internals.md), `vpn_bypass`, `lan_access`, `dns_filtering`, `split_vpn` →
+[split-vpn-internals.md](split-vpn-internals.md)
 (their `CLAUDE.md`). Shared kernel
 (`backend/shared/`) → [backend/shared/CLAUDE.md](../../backend/shared/CLAUDE.md).
 
@@ -26,7 +27,7 @@ Holds `ProtonAPI`, `RouterAPI`, and `VPNService` instances plus the `session_unl
 `PROFILE_TYPES`, `LAN_STATES`, `PROTOCOLS`, `ADBLOCK_*` — used across modules to avoid magic strings.
 
 ### `mcp_server/` — MCP server for Claude AI integration
-Exposes the Flint VPN Manager REST API as 52 MCP tools so a Claude session with no project context can manage the local network. Uses `FastMCP` (from the `mcp` SDK) with stdio transport. The server is a thin HTTP client that calls `localhost:5000` — no direct service imports. Tool modules: session, groups, tunnels, servers, devices, settings, logs, split_vpn, plus each module's `adapters/inbound/mcp_tools.py` (activity, vpn_bypass, lan_access, dns_filtering).
+Exposes the Flint VPN Manager REST API as 52 MCP tools so a Claude session with no project context can manage the local network. Uses `FastMCP` (from the `mcp` SDK) with stdio transport. The server is a thin HTTP client that calls `localhost:5000` — no direct service imports. Tool modules: session, groups, tunnels, servers, devices, settings, logs, plus each module's `adapters/inbound/mcp_tools.py` (activity, vpn_bypass, lan_access, dns_filtering, split_vpn).
 
 ---
 

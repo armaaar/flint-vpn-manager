@@ -2,7 +2,7 @@
 
 import pytest
 
-from router.facades.split_vpn import (
+from modules.split_vpn.adapters.outbound.router_split_vpn import (
     RouterSplitVpn,
     build_ctl_script,
     build_dnsmasq_snippet,
@@ -203,7 +203,7 @@ class TestFacade:
 
 class TestClientToml:
     def test_renders_profile_tables(self):
-        from router.facades.split_vpn import build_client_toml
+        from modules.split_vpn.adapters.outbound.router_split_vpn import build_client_toml
         toml = build_client_toml({"server": "vpn.example.com", "port": 691, "tunnel_mode": "tcp"})
         assert "[profile.Default]" in toml
         assert 'server = "vpn.example.com"' in toml
@@ -217,7 +217,7 @@ class TestClientToml:
         assert parsed["profile"]["Default"]["dynssa"] == 2
 
     def test_rejects_injection_in_server(self):
-        from router.facades.split_vpn import build_client_toml
+        from modules.split_vpn.adapters.outbound.router_split_vpn import build_client_toml
         with pytest.raises(ValueError):
             build_client_toml({"server": 'x"\n[evil]'})
 
@@ -225,7 +225,7 @@ class TestClientToml:
 def test_ctl_script_never_passes_shell_functions_to_timeout():
     """`timeout nsx ...` fails: timeout execs a binary, not a shell function."""
     import re
-    from router.facades.split_vpn import build_ctl_script
+    from modules.split_vpn.adapters.outbound.router_split_vpn import build_ctl_script
     for line in build_ctl_script().splitlines():
         m = re.search(r"\btimeout\s+\d+\s+(\S+)", line)
         if m:
@@ -234,7 +234,7 @@ def test_ctl_script_never_passes_shell_functions_to_timeout():
 
 def test_ctl_script_disables_rp_filter_on_veth():
     """Loose rp_filter (2) dropped work replies (EXDEV via GL's iif-lo rules)."""
-    from router.facades.split_vpn import build_ctl_script
+    from modules.split_vpn.adapters.outbound.router_split_vpn import build_ctl_script
     script = build_ctl_script()
     assert "echo 0 > /proc/sys/net/ipv4/conf/$H/rp_filter" in script
     assert "echo 2 > /proc/sys/net/ipv4/conf/$H/rp_filter" not in script
@@ -255,7 +255,7 @@ ipv4 2 tcp 6 300 ESTABLISHED src=10.250.0.2 dst=203.0.113.10 sport=6 dport=691 s
 """
 
     def test_parse(self):
-        from router.facades.split_vpn import parse_presence
+        from modules.split_vpn.adapters.outbound.router_split_vpn import parse_presence
         r = parse_presence(self.RAW, ["aa:bb:cc:00:00:01", "aa:aa:aa:aa:aa:01", "aa:aa:aa:aa:aa:02", "bb:bb:bb:bb:bb:bb"],
                            ["203.0.113.10"])
         assert r["aa:bb:cc:00:00:01"] == {"online": True, "ip": "192.168.11.50", "own_tunnel": False}
@@ -264,7 +264,7 @@ ipv4 2 tcp 6 300 ESTABLISHED src=10.250.0.2 dst=203.0.113.10 sport=6 dport=691 s
         assert r["bb:bb:bb:bb:bb:bb"]["online"] is False
 
     def test_command_only_greps_gateway(self):
-        from router.facades.split_vpn import build_presence_command
+        from modules.split_vpn.adapters.outbound.router_split_vpn import build_presence_command
         cmd = build_presence_command(["203.0.113.10", "not-an-ip"])
         assert "dst=(203\\.0\\.113\\.10) " in cmd and "not-an-ip" not in cmd
 
@@ -273,7 +273,7 @@ class TestNetExtender:
     PIN = "e2" * 32
 
     def test_nx_conf_is_shell_quoted(self):
-        from router.facades.split_vpn import build_nx_conf
+        from modules.split_vpn.adapters.outbound.router_split_vpn import build_nx_conf
         conf = build_nx_conf({"server": "vpn.example.com", "port": 4433,
                               "login_domain": "ad.example.com", "cert_sha256": self.PIN.upper()})
         assert "NX_HOST=vpn.example.com" in conf
@@ -289,12 +289,12 @@ class TestNetExtender:
         {"server": "vpn.example.com", "port": 70000},
     ])
     def test_nx_conf_rejects_bad_values(self, cfg):
-        from router.facades.split_vpn import build_nx_conf
+        from modules.split_vpn.adapters.outbound.router_split_vpn import build_nx_conf
         with pytest.raises(ValueError):
             build_nx_conf(cfg)
 
     def test_normalize_fingerprint(self):
-        from router.facades.split_vpn import normalize_fingerprint
+        from modules.split_vpn.adapters.outbound.router_split_vpn import normalize_fingerprint
         colon = ":".join(["E2"] * 32)
         assert normalize_fingerprint(colon) == self.PIN
         assert normalize_fingerprint("") == ""
@@ -331,7 +331,7 @@ class TestNetExtender:
         assert "cd /etc/fvpn/splitvpn/bin/nx" in ssh.exec.call_args.args[0]
 
     def test_scrub_log_strips_terminal_codes(self):
-        from router.facades.split_vpn import _scrub_log
+        from modules.split_vpn.adapters.outbound.router_split_vpn import _scrub_log
         assert _scrub_log("\x1b[2KAuthenticating...\r\n") == "Authenticating...\n"
 
 
@@ -357,19 +357,19 @@ IPv4 Routes     : TunnelAll Mode
 """
 
     def test_tunnel_all_drops_routes(self):
-        from router.facades.split_vpn import parse_nx_status
+        from modules.split_vpn.adapters.outbound.router_split_vpn import parse_nx_status
         st = parse_nx_status(self.RAW)
         assert st["state"] == "CONNECTED" and st["ip"] == "192.0.2.2"
         assert st["dns"] == ["10.0.0.4", "10.0.1.14"]
         assert st["routes"] == [] and st["tunnel_all"] is True
 
     def test_split_routes_kept(self):
-        from router.facades.split_vpn import parse_nx_status
+        from modules.split_vpn.adapters.outbound.router_split_vpn import parse_nx_status
         raw = self.RAW.replace("0.0.0.0/1,128.0.0.0/1", "10.0.0.0/16, 10.1.2.0/24").replace("true", "false")
         assert parse_nx_status(raw)["routes"] == ["10.0.0.0/16", "10.1.2.0/24"]
 
     def test_disconnected(self):
-        from router.facades.split_vpn import parse_nx_status
+        from modules.split_vpn.adapters.outbound.router_split_vpn import parse_nx_status
         st = parse_nx_status("NetExtender is disconnected.\n")
         assert st["state"] == "DOWN" and st["ip"] == ""
         assert parse_nx_status("STATE:       DOWN")["state"] == "DOWN"

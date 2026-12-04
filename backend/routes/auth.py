@@ -72,7 +72,6 @@ def _start_session(secrets: dict) -> None:
         t = time.time()
         _registry.secrets = secrets
         _registry.session_unlocked = True
-        _registry.get_split_vpn_service().load_secrets(secrets)
 
         # Create the VPN service
         t = time.time()
@@ -143,17 +142,6 @@ def _start_session(secrets: dict) -> None:
             log.warning(f"proton-wg ipset reconciliation failed: {e}")
         log.info(f"Unlock timing: pwg_ipsets={time.time()-t:.2f}s")
 
-        # Reapply split VPN routing (marks/tables/DNS; tunnels need an OTP)
-        t = time.time()
-        try:
-            _registry.get_split_vpn_service().reapply_all()
-        except Exception as e:
-            log.warning(f"Split VPN reapply on unlock failed: {e}")
-        try:
-            _registry.get_split_vpn_service().start_monitor()
-        except Exception as e:
-            log.warning(f"Split VPN monitor start failed: {e}")
-        log.info(f"Unlock timing: split_vpn={time.time()-t:.2f}s")
 
         # Start auto-optimizer
         t = time.time()
@@ -230,11 +218,6 @@ def api_lock():
 
 def lock_session() -> None:
     """Stop every service and background job; forget the session."""
-    try:
-        if _registry._split_vpn_service is not None:
-            _registry._split_vpn_service.stop_monitor()
-    except Exception as e:
-        log.warning(f"Failed to stop split VPN monitor on lock: {e}")
     _registry.lock_modules()
     _registry.reset()
     try:

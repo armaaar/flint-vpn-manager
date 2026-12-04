@@ -4,7 +4,7 @@ A split VPN is a third-party VPN (Barracuda CloudGen / TINA, or SonicWall
 NetExtender SSL VPN) that
 runs on the router and carries only selected destinations for selected
 groups; the groups keep their Proton tunnel for everything else. See
-``router/facades/split_vpn.py`` for the router-side design and
+``adapters/outbound/router_split_vpn.py`` for the router-side design and
 ``docs/internals/split-vpn-internals.md``.
 
 Storage:
@@ -18,74 +18,41 @@ Storage:
 
 from __future__ import annotations
 
-import hashlib
-import io
 import logging
-import lzma
-import tarfile
 import threading
 import time
-import uuid
-from typing import TYPE_CHECKING
 
-import re
-import socket
-
-import persistence.secrets_manager as sm
-import persistence.sops_store as sops
-from consts import (
-    PROFILE_TYPE_NO_VPN,
-    PROFILE_TYPE_VPN,
-    PROTO_WIREGUARD_TCP,
-    PROTO_WIREGUARD_TLS,
-    SPLITVPN_MAX,
-    SPLITVPN_BARRACUDA,
-    SPLITVPN_DEFAULT_PORTS,
-    SPLITVPN_NETEXTENDER,
-    SPLITVPN_QEMU_FILE,
-    SPLITVPN_RUNTIME_DIR,
-    SPLITVPN_TYPES,
+from consts import PROFILE_TYPE_NO_VPN, PROFILE_TYPE_VPN
+from modules.split_vpn.application.ports import (
+    CredentialVault, GroupDirectory, Resolver, RuntimeArtifacts, SopsCredentials,
+    SplitVpnRouter, VpnStore,
 )
-from router.facades.split_vpn import (
-    _SAFE_DOMAIN_RE,
-    build_client_toml,
-    build_nx_conf,
-    normalize_cidr,
-    normalize_fingerprint,
-)
-from vpn.totp import parse_totp, seconds_left, totp_code
-
-if TYPE_CHECKING:
-    from router.api import RouterAPI
+from modules.split_vpn.domain import vpns as dv
+from modules.split_vpn.domain.constants import SPLITVPN_MAX, SPLITVPN_TYPES
+from modules.split_vpn.domain.totp import parse_totp, seconds_left, totp_code
 
 log = logging.getLogger("flintvpn")
 
-_CONNECTED_STATES = {"CONNECTED", "ESTABLISHED", "UP", "ONLINE"}
-_EDITABLE = ("name", "server", "port", "tunnel_mode", "username", "group_ids",
-             "domains", "cidrs", "use_pushed_routes", "enabled", "auto_connect", "secret_ref",
-             "connect_mode", "presence_macs", "presence_grace_min", "yield_to_device_tunnel",
-             "login_domain", "cert_sha256")
-_MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
-_CONNECT_MODES = ("always", "presence")
-_SECRET_REF_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-# Pushed routes broader than this are never routed: tunnel-all servers push
-# 0.0.0.0/1 + 128.0.0.0/1, which would divert the groups' entire traffic.
-_MIN_PUSHED_PREFIX = 8
 # Don't submit a code that expires mid-handshake (emulated client + AD auth)
 _MIN_CODE_LIFETIME = 10
-# Auto-reconnect monitor
-_MONITOR_INTERVAL = 60
+# Auto-reconnect backoff
 _BACKOFF_START = 120
 _BACKOFF_MAX = 3600
 
 
 class SplitVpnService:
-    def __init__(self, router: RouterAPI):
-        self.router = router
+    def __init__(self, router: SplitVpnRouter, store: VpnStore, vault: CredentialVault,
+                 sops: SopsCredentials, groups: GroupDirectory, runtime: RuntimeArtifacts,
+                 resolve: Resolver):
+        self._router = router
+        self._store = store
+        self._vault = vault
+        self._sops = sops
+        self._groups = groups
+        self._runtime = runtime
+        self._resolve = resolve
         self._creds: dict[str, dict] = {}
         self._lock = threading.RLock()          # serialises connect/disconnect
-        self._monitor: threading.Thread | None = None
-        self._stop = threading.Event()
         self._backoff: dict[str, tuple[float, float]] = {}  # id -> (next_try, delay)
         # presence mode: id -> {"last_present": ts, "state", "code", "devices", "since", "release_at"}
         self._auto: dict[str, dict] = {}
@@ -103,7 +70,7 @@ class SplitVpnService:
         if not master_password:
             raise ValueError("Master password is required to store VPN credentials")
         try:
-            secrets = sm.unlock(master_password)
+            secrets = self._vault.unlock(master_password)
         except ValueError as e:
             raise ValueError("Wrong master password") from e
         creds = {k: dict(v) for k, v in (secrets.get("split_vpn_credentials") or {}).items()}
@@ -115,7 +82,7 @@ class SplitVpnService:
                 entry["password"] = password
             if totp is not None:
                 entry["totp"] = totp
-        sm.update(master_password, split_vpn_credentials=creds)
+        self._vault.update(master_password, split_vpn_credentials=creds)
         self._creds = creds
 
     def _credentials(self, vpn: dict) -> dict:
@@ -127,10 +94,7 @@ class SplitVpnService:
         """
         ref = vpn.get("secret_ref")
         if ref:
-            try:
-                entry = sops.split_vpn_credentials(ref)
-            except sops.SopsError as e:
-                raise ValueError(str(e)) from e
+            entry = self._sops(ref)
             totp = parse_totp(entry["totp_secret"]) if entry.get("totp_secret") else None
             return {
                 "username": entry.get("username") or vpn.get("username", ""),
@@ -149,13 +113,10 @@ class SplitVpnService:
     # ── Read ──────────────────────────────────────────────────────────────
 
     def _vpns(self) -> list[dict]:
-        return list(sm.get_config().get("split_vpns", {}).get("vpns", []))
+        return list(self._store.read().get("vpns", []))
 
     def _save_vpns(self, vpns: list[dict]) -> None:
-        config = sm.get_config()
-        sv = config.get("split_vpns", {})
-        sv["vpns"] = vpns
-        sm.update_config(split_vpns=sv)
+        self._store.mutate(lambda sv: sv.__setitem__("vpns", vpns))
 
     def _find(self, vpn_id: str) -> dict:
         for v in self._vpns():
@@ -185,8 +146,8 @@ class SplitVpnService:
             st = None
             if live:
                 try:
-                    st = self.router.split_vpn.status(v["slot"], v.get("type", "barracuda"))
-                    st["connected"] = _is_connected(st)
+                    st = self._router.status(v["slot"], v.get("type", "barracuda"))
+                    st["connected"] = dv.is_connected(st)
                 except Exception as e:
                     st = {"state": "UNKNOWN", "error": str(e), "connected": False}
             vpns.append(self._public(v, st))
@@ -197,54 +158,23 @@ class SplitVpnService:
         if vpn_type is None:
             return {t: self.runtime_status(t) for t in SPLITVPN_TYPES}
         try:
-            hashes = self.router.split_vpn.runtime_status(vpn_type)
+            hashes = self._router.runtime_status(vpn_type)
         except Exception as e:
             return {"installed": False, "error": str(e)}
-        expected = _expected_runtime_hashes(vpn_type)
+        expected = self._runtime.expected_hashes(vpn_type)
         files = {}
         for name, want in expected.items():
             # qemu has no fixed hash (local build): present is enough if the
             # local build artefact is gone
             files[name] = (hashes.get(name) == want) if want else bool(hashes.get(name))
         return {"installed": all(files.values()), "files": files,
-                "local_files": _local_runtime_state(vpn_type)}
+                "local_files": self._runtime.local_state(vpn_type)}
 
     # ── CRUD ──────────────────────────────────────────────────────────────
 
     def create(self, data: dict) -> dict:
         vpns = self._vpns()
-        used = {v["slot"] for v in vpns}
-        free = [s for s in range(SPLITVPN_MAX) if s not in used]
-        if not free:
-            raise ValueError(f"At most {SPLITVPN_MAX} split VPNs are supported")
-        vpn_type = data.get("type") or "barracuda"
-        if vpn_type not in SPLITVPN_TYPES:
-            raise ValueError(f"Unsupported VPN type: {vpn_type}")
-        vpn = {
-            "id": f"sv_{uuid.uuid4().hex[:8]}",
-            "type": vpn_type,
-            "slot": free[0],
-            "name": "",
-            "server": "",
-            "port": SPLITVPN_DEFAULT_PORTS[vpn_type],
-            "tunnel_mode": "TCP",
-            "username": "",
-            "group_ids": [],
-            "domains": [],
-            "cidrs": [],
-            "use_pushed_routes": True,
-            "enabled": True,
-            "auto_connect": True,
-            "secret_ref": None,
-            "connect_mode": "always",
-            "presence_macs": [],
-            "presence_grace_min": 5,
-            "yield_to_device_tunnel": True,
-            "login_domain": "",
-            "cert_sha256": "",
-            "pushed_routes": [],
-            "pushed_dns": [],
-        }
+        vpn = dv.new_vpn(vpns, data.get("type") or "barracuda")
         self._apply_fields(vpn, data)
         if vpn["secret_ref"]:
             creds = self._credentials(vpn)   # fail early if SOPS can't supply them
@@ -256,7 +186,7 @@ class SplitVpnService:
                 raise ValueError("password is required (or set a SOPS secret reference)")
             totp = parse_totp(data["totp_secret"]) if data.get("totp_secret") else None
             self._save_credentials(vpn["id"], data.get("master_password", ""), password=password, totp=totp)
-        self.router.split_vpn.write_client_config(vpn["slot"], vpn)
+        self._router.write_client_config(vpn["slot"], vpn)
         vpns.append(vpn)
         self._save_vpns(vpns)
         self.reapply_all()
@@ -273,7 +203,7 @@ class SplitVpnService:
             totp = parse_totp(data["totp_secret"]) if data.get("totp_secret") else None
             self._save_credentials(vpn_id, data.get("master_password", ""),
                                    password=data.get("password") or None, totp=totp)
-        self.router.split_vpn.write_client_config(vpn["slot"], vpn)
+        self._router.write_client_config(vpn["slot"], vpn)
         self._save_vpns(vpns)
         self.reapply_all()
         log.info(f"Split VPN '{vpn['name']}' updated")
@@ -285,10 +215,10 @@ class SplitVpnService:
         if not vpn:
             raise ValueError(f"Split VPN not found: {vpn_id}")
         try:
-            self.router.split_vpn.disconnect(vpn["slot"], teardown=True)
+            self._router.disconnect(vpn["slot"], teardown=True)
         except Exception as e:
             log.warning(f"Split VPN teardown failed: {e}")
-        self.router.split_vpn.remove_slot_files(vpn["slot"])
+        self._router.remove_slot_files(vpn["slot"])
         vpns = [v for v in vpns if v["id"] != vpn_id]
         self._save_vpns(vpns)
         self._forget_credentials(vpn_id)
@@ -298,88 +228,11 @@ class SplitVpnService:
         return {"success": True}
 
     def _apply_fields(self, vpn: dict, data: dict) -> None:
-        for key in _EDITABLE:
-            if key in data:
-                vpn[key] = data[key]
-        vpn["name"] = str(vpn.get("name", "")).strip()[:64]
-        vpn["username"] = str(vpn.get("username") or "").strip()
-        ref = str(vpn.get("secret_ref") or "").strip()
-        if ref and not _SECRET_REF_RE.match(ref):
-            raise ValueError("SOPS secret reference may only contain letters, digits, '_' and '-'")
-        vpn["secret_ref"] = ref or None
-        vpn_type = vpn.get("type") or "barracuda"
-        vpn["server"] = str(vpn.get("server", "")).strip()
-        vpn["tunnel_mode"] = str(vpn.get("tunnel_mode") or "TCP").upper()
-        vpn["port"] = int(vpn.get("port") or SPLITVPN_DEFAULT_PORTS.get(vpn_type, 691))
-        vpn["login_domain"] = str(vpn.get("login_domain") or "").strip()
-        pin = normalize_fingerprint(vpn.get("cert_sha256") or "")
-        if pin is None:
-            raise ValueError("Certificate pin must be a SHA-256 fingerprint (64 hex digits)")
-        vpn["cert_sha256"] = pin
-        if not vpn["name"]:
-            raise ValueError("name is required")
-        if not vpn["username"] and not vpn["secret_ref"]:
-            raise ValueError("username is required")
-        # validates server / port / mode (Barracuda) or domain / pin (NetExtender)
-        build_nx_conf(vpn) if vpn_type == "netextender" else build_client_toml(vpn)
-        vpn["group_ids"] = self._validate_groups(vpn.get("group_ids") or [])
-        domains = []
-        for d in vpn.get("domains") or []:
-            d = str(d).strip().strip(".").lower()
-            if not d:
-                continue
-            if not _SAFE_DOMAIN_RE.match(d):
-                raise ValueError(f"Invalid domain: {d}")
-            if d not in domains:
-                domains.append(d)
-        vpn["domains"] = domains
-        cidrs = []
-        for c in vpn.get("cidrs") or []:
-            if not str(c).strip():
-                continue
-            n = normalize_cidr(c)
-            if not n:
-                raise ValueError(f"Invalid IPv4 network (default routes not allowed): {c}")
-            if n not in cidrs:
-                cidrs.append(n)
-        vpn["cidrs"] = cidrs
-        vpn["use_pushed_routes"] = bool(vpn.get("use_pushed_routes", True))
-        vpn["enabled"] = bool(vpn.get("enabled", True))
-        vpn["auto_connect"] = bool(vpn.get("auto_connect", True))
-        mode = str(vpn.get("connect_mode") or "always").lower()
-        if mode not in _CONNECT_MODES:
-            raise ValueError(f"Invalid connect mode: {mode}")
-        vpn["connect_mode"] = mode
-        macs = []
-        for m in vpn.get("presence_macs") or []:
-            m = str(m).strip().lower().replace("-", ":")
-            if not _MAC_RE.match(m):
-                raise ValueError(f"Invalid MAC address: {m}")
-            if m not in macs:
-                macs.append(m)
-        vpn["presence_macs"] = macs
-        if mode == "presence" and not macs:
-            raise ValueError("Pick at least one device for 'only while these devices are home'")
-        grace = int(vpn.get("presence_grace_min") or 5)
-        if not 1 <= grace <= 120:
-            raise ValueError("Grace period must be 1-120 minutes")
-        vpn["presence_grace_min"] = grace
-        vpn["yield_to_device_tunnel"] = bool(vpn.get("yield_to_device_tunnel", True))
+        dv.apply_fields(vpn, data, self._validate_groups)
 
-    @staticmethod
-    def _validate_groups(group_ids: list) -> list[str]:
-        import persistence.profile_store as ps
-        profiles = {p["id"]: p for p in ps.load().get("profiles", [])}
-        out = []
-        for gid in group_ids:
-            p = profiles.get(gid)
-            if not p:
-                raise ValueError(f"Group not found: {gid}")
-            if p.get("type") not in (PROFILE_TYPE_VPN, PROFILE_TYPE_NO_VPN):
-                raise ValueError(f"Group '{p.get('name', gid)}' has no internet access")
-            if gid not in out:
-                out.append(gid)
-        return out
+    def _validate_groups(self, group_ids: list) -> list[str]:
+        return dv.check_groups(group_ids, self._groups.groups(),
+                               (PROFILE_TYPE_VPN, PROFILE_TYPE_NO_VPN))
 
     # ── Tunnel control ────────────────────────────────────────────────────
 
@@ -407,10 +260,10 @@ class SplitVpnService:
             vpn_type = vpn.get("type", "barracuda")
             if not self.runtime_status(vpn_type).get("installed"):
                 raise ValueError("The VPN client runtime is not installed on the router")
-            self.router.split_vpn.write_client_config(vpn["slot"], vpn)
+            self._router.write_client_config(vpn["slot"], vpn)
             log.info(f"Split VPN '{vpn['name']}' connecting")
-            result = self.router.split_vpn.connect(vpn["slot"], creds["username"], password, otp, vpn_type)
-            result["connected"] = _is_connected(result)
+            result = self._router.connect(vpn["slot"], creds["username"], password, otp, vpn_type)
+            result["connected"] = dv.is_connected(result)
             if result.get("error"):
                 log.warning(f"Split VPN '{vpn['name']}': {result['error']}")
             # trust on first use: remember the gateway certificate we saw
@@ -432,7 +285,7 @@ class SplitVpnService:
     def disconnect(self, vpn_id: str) -> dict:
         with self._lock:
             vpn = self._find(vpn_id)
-            self.router.split_vpn.disconnect(vpn["slot"], teardown=True)
+            self._router.disconnect(vpn["slot"], teardown=True)
             # a manual disconnect pauses auto-reconnect until the next connect
             self._backoff[vpn_id] = (float("inf"), _BACKOFF_START)
         log.info(f"Split VPN '{vpn['name']}' disconnected")
@@ -440,7 +293,7 @@ class SplitVpnService:
 
     def get_log(self, vpn_id: str) -> dict:
         vpn = self._find(vpn_id)
-        return {"log": self.router.split_vpn.connect_log(vpn["slot"], 200)}
+        return {"log": self._router.connect_log(vpn["slot"], 200)}
 
     def _set_field(self, vpn_id: str, key: str, value) -> None:
         vpns = self._vpns()
@@ -452,7 +305,7 @@ class SplitVpnService:
     def _record_pushed(self, vpn_id: str, status: dict) -> None:
         vpns = self._vpns()
         routes = list(status.get("routes") or [])
-        usable = _usable_pushed(routes)
+        usable = dv.usable_pushed(routes)
         if len(usable) != len(routes) or status.get("tunnel_all"):
             log.warning(
                 f"Split VPN {vpn_id}: the server tunnels everything (pushed "
@@ -473,79 +326,30 @@ class SplitVpnService:
         """Rebuild host routing + DNS for all enabled split VPNs. Called on
         unlock and after every change. Applied whether or not the tunnel is
         up: marked traffic fails closed (blackhole) while it's down."""
-        from services.group_ipsets import build_group_ipset_map
-
         vpns = [v for v in self._vpns() if v.get("enabled") and v.get("group_ids")]
         if not vpns:
-            self.router.split_vpn.apply_routing([])
+            self._router.apply_routing([])
             return
-        group_map = build_group_ipset_map(self.router)
-        iface_map = self._dnsmasq_iface_map()
-        members = self._group_members()
-        instances = []
-        for v in vpns:
-            cidrs = list(v.get("cidrs") or [])
-            if v.get("use_pushed_routes", True):
-                cidrs += _usable_pushed(v.get("pushed_routes") or [])
-            instances.append({
-                "slot": v["slot"],
-                "group_ipsets": [group_map[g] for g in v["group_ids"] if g in group_map],
-                "src_macs": sorted({m for m, g in members.items() if g in v["group_ids"]}),
-                "cidrs": cidrs,
-                "dns_servers": list(v.get("pushed_dns") or []),
-                "domains": list(v.get("domains") or []),
-                "exclude_hosts": [v["server"]],
-                "exclude_ips": self._gateway_ips(v["server"]),
-                # "main" too: while a VPN group's tunnel is down its devices'
-                # DNS falls back to the main dnsmasq (the tunnel's instance
-                # is gone), and work names must still resolve.
-                "dnsmasq_ifaces": sorted({iface_map[g] for g in v["group_ids"] if g in iface_map}
-                                         | {"main"}),
-            })
-        self.router.split_vpn.apply_routing(instances)
+        ipsets = self._groups.ipsets()
+        ifaces = self._safe(self._groups.dnsmasq_ifaces, "dnsmasq instances")
+        members = self._safe(self._groups.members, "group members")
+        self._router.apply_routing([
+            dv.routing_instance(v, ipsets, members, ifaces, self._gateway_ips(v["server"]))
+            for v in vpns
+        ])
 
-    def _group_members(self) -> dict[str, str]:
-        """mac → profile_id for every assigned device.
-
-        Kernel WG/OpenVPN members come from the route_policy ``from_mac``
-        list, which (unlike GL's ``src_mac_*`` ipset) survives a disconnect.
-        """
-        from router.ipset_ops import IpsetOps
-        from services.device_service import DeviceService
-        import persistence.profile_store as ps
+    @staticmethod
+    def _safe(fn, what: str) -> dict:
         try:
-            return DeviceService(self.router, IpsetOps(self.router)).resolve_assignments(ps.load())
+            return fn()
         except Exception as e:
-            log.warning(f"Split VPN: could not resolve group members: {e}")
+            log.warning(f"Split VPN: could not resolve {what}: {e}")
             return {}
 
     def on_assignment_changed(self) -> None:
         """A device moved between groups: refresh the split VPNs' device sets."""
         if any(v.get("enabled") and v.get("group_ids") for v in self._vpns()):
             self.reapply_all()
-
-    def _dnsmasq_iface_map(self) -> dict[str, str]:
-        """profile_id → dnsmasq instance serving that group's devices."""
-        import persistence.profile_store as ps
-        result: dict[str, str] = {}
-        try:
-            rp_rules = self.router.uci.show("route_policy")
-        except Exception:
-            rp_rules = {}
-        for p in ps.load().get("profiles", []):
-            ptype = p.get("type")
-            if ptype == PROFILE_TYPE_NO_VPN:
-                result[p["id"]] = "main"
-            elif ptype == PROFILE_TYPE_VPN:
-                ri = p.get("router_info") or {}
-                if ri.get("vpn_protocol") in (PROTO_WIREGUARD_TCP, PROTO_WIREGUARD_TLS):
-                    if ri.get("tunnel_name"):
-                        result[p["id"]] = ri["tunnel_name"]
-                else:
-                    via = rp_rules.get(ri.get("rule_name", ""), {}).get("via", "")
-                    if via and via != "novpn":
-                        result[p["id"]] = via
-        return result
 
     def on_group_deleted(self, profile_id: str) -> None:
         vpns = self._vpns()
@@ -559,30 +363,6 @@ class SplitVpnService:
             self.reapply_all()
 
     # ── Auto-connect monitor ──────────────────────────────────────────────
-
-    def start_monitor(self) -> None:
-        """Start the background loop that (re)connects ``auto_connect`` VPNs
-        whose tunnel is down. Called on unlock."""
-        if self._monitor and self._monitor.is_alive():
-            return
-        self._stop.clear()
-        self._monitor = threading.Thread(target=self._monitor_loop, name="split-vpn-monitor", daemon=True)
-        self._monitor.start()
-
-    def stop_monitor(self) -> None:
-        self._stop.set()
-
-    def _monitor_loop(self) -> None:
-        # first pass shortly after unlock, then every _MONITOR_INTERVAL
-        if self._stop.wait(5):
-            return
-        while not self._stop.is_set():
-            try:
-                self.check_and_reconnect()
-            except Exception as e:
-                log.warning(f"Split VPN monitor error: {e}")
-            if self._stop.wait(_MONITOR_INTERVAL):
-                return
 
     def check_and_reconnect(self, now: float | None = None) -> list[str]:
         """One monitor pass. Returns the ids it tried to connect."""
@@ -608,11 +388,11 @@ class SplitVpnService:
             if not (creds.get("password") and creds.get("totp")):
                 continue
             try:
-                st = self.router.split_vpn.status(v["slot"], v.get("type", "barracuda"))
+                st = self._router.status(v["slot"], v.get("type", "barracuda"))
             except Exception as e:
                 log.warning(f"Split VPN '{v['name']}' status check failed: {e}")
                 continue
-            up = _is_connected(st)
+            up = dv.is_connected(st)
             want, devices = self._decide(v, up, now)
             if want and not up:
                 if now < next_try:
@@ -638,7 +418,7 @@ class SplitVpnService:
                 log.info(f"Split VPN '{v['name']}': presence device {why} — releasing the session")
                 try:
                     with self._lock:
-                        self.router.split_vpn.disconnect(v["slot"], teardown=True)
+                        self._router.disconnect(v["slot"], teardown=True)
                 except Exception as e:
                     log.warning(f"Split VPN '{v['name']}' release failed: {e}")
         return tried
@@ -663,7 +443,7 @@ class SplitVpnService:
             self._set_auto(vid, "standby", "no_devices", now=now)
             return False, []
         try:
-            snap = self.router.split_vpn.presence(macs, self._gateway_ips(v["server"]))
+            snap = self._router.presence(macs, self._gateway_ips(v["server"]))
         except Exception as e:
             log.warning(f"Split VPN '{v['name']}' presence check failed: {e}")
             return up, []   # keep whatever we have; never flap on a probe error
@@ -704,7 +484,7 @@ class SplitVpnService:
         if cached and time.time() - cached[0] < 600:
             return cached[1]
         try:
-            ips = sorted(set(socket.gethostbyname_ex(server)[2]))
+            ips = sorted(set(self._resolve(server)))
         except OSError:
             ips = cached[1] if cached else []
         self._gw_cache[server] = (time.time(), ips)
@@ -721,179 +501,18 @@ class SplitVpnService:
         return self._install_barracuda_runtime()
 
     def _install_netextender_runtime(self) -> dict:
-        """Download (or reuse the cached copies in ``runtime/``), verify and
-        upload SonicWall NetExtender + Debian glibc + ``script``.
-
-        Every archive and every extracted file is sha256-pinned in
-        ``consts.SPLITVPN_NETEXTENDER``.
-        """
-        spec = SPLITVPN_NETEXTENDER
-        archives = {key: _fetch_pinned(a) for key, a in spec["archives"].items()}
-        files = {}
-        for name, (key, member, want) in spec["files"].items():
-            data = _extract_member(spec["archives"][key]["file"], archives[key], member)
-            if hashlib.sha256(data).hexdigest() != want:
-                raise ValueError(f"Checksum mismatch for extracted {name}")
-            files[name] = data
-        for name, data in files.items():
+        for name, data in self._runtime.netextender_files().items():
             log.info(f"Split VPN runtime (NetExtender): uploading {name} ({len(data)} bytes)")
-            self.router.split_vpn.install_runtime_file(name, data, "netextender")
+            self._router.install_runtime_file(name, data, "netextender")
         status = self.runtime_status("netextender")
         log.info(f"Split VPN NetExtender runtime installed: {status}")
         return status
 
     def _install_barracuda_runtime(self) -> dict:
-        """Verify the local runtime files and upload them to the router.
-
-        Needs, in ``runtime/`` (or the repo root / ~/Downloads for the
-        archive): the Barracuda 5.3.10 archive (pinned sha256) and the
-        patched ``qemu-x86_64-flint`` from ``tools/qemu/build.sh``.
-        """
-        archive_path = _find_barracuda_archive()
-        if not archive_path:
-            raise ValueError(
-                f"{SPLITVPN_BARRACUDA['archive']} not found — download it from "
-                "dlportal.barracudanetworks.com (NAC / VPN Client) into runtime/"
-            )
-        archive = archive_path.read_bytes()
-        digest = hashlib.sha256(archive).hexdigest()
-        if digest != SPLITVPN_BARRACUDA["sha256"]:
-            raise ValueError(f"Checksum mismatch for {archive_path.name}: {digest}")
-        deb = _extract_member("archive.tar.gz", archive, SPLITVPN_BARRACUDA["deb"])
-        binaries = {}
-        for name, (member, want) in SPLITVPN_BARRACUDA["files"].items():
-            data = _extract_from_deb(deb, member)
-            if hashlib.sha256(data).hexdigest() != want:
-                raise ValueError(f"Checksum mismatch for extracted {name}")
-            binaries[name] = data
-        qemu_path = _runtime_dir() / SPLITVPN_QEMU_FILE
-        if not qemu_path.is_file():
-            raise ValueError(f"runtime/{SPLITVPN_QEMU_FILE} not found — build it with tools/qemu/build.sh")
-        qemu = qemu_path.read_bytes()
-        sha_file = qemu_path.with_name(qemu_path.name + ".sha256")
-        if sha_file.is_file() and sha_file.read_text().split()[0] != hashlib.sha256(qemu).hexdigest():
-            raise ValueError(f"{SPLITVPN_QEMU_FILE} does not match its .sha256")
-        binaries["qemu-x86_64"] = qemu
-        for name, data in binaries.items():
+        for name, data in self._runtime.barracuda_files().items():
             log.info(f"Split VPN runtime: uploading {name} ({len(data)} bytes)")
-            self.router.split_vpn.install_runtime_file(name, data)
-        self.router.exec(f"rm -f /etc/fvpn/splitvpn/bin/*53 /etc/fvpn/splitvpn/bin/qemu-x86_64-flint")
+            self._router.install_runtime_file(name, data)
+        self._router.remove_stale_runtime_files()
         status = self.runtime_status("barracuda")
         log.info(f"Split VPN runtime installed: {status}")
         return status
-
-
-_DOWN_STATES = {"DOWN", "DISCONNECTED", "CONNECTING", "RECONNECTING", "UNKNOWN"}
-
-
-def _usable_pushed(routes: list) -> list[str]:
-    out = []
-    for r in routes:
-        n = normalize_cidr(r)
-        if n and int(n.split("/")[1]) >= _MIN_PUSHED_PREFIX and n not in out:
-            out.append(n)
-    return out
-
-
-def _is_connected(status: dict) -> bool:
-    """The client's exact state wording isn't documented, so a tunnel IP
-    with a non-down state also counts as connected."""
-    state = str(status.get("state", "")).upper()
-    if state in _CONNECTED_STATES:
-        return True
-    return bool(status.get("ip")) and state not in _DOWN_STATES
-
-
-def _runtime_dir():
-    from pathlib import Path
-    return Path(__file__).resolve().parents[2] / SPLITVPN_RUNTIME_DIR
-
-
-def _find_barracuda_archive():
-    from pathlib import Path
-    name = SPLITVPN_BARRACUDA["archive"]
-    for d in (_runtime_dir(), _runtime_dir().parent, Path.home() / "Downloads"):
-        if (d / name).is_file():
-            return d / name
-    return None
-
-
-def _expected_runtime_hashes(vpn_type: str = "barracuda") -> dict:
-    if vpn_type == "netextender":
-        return {n: h for n, (_, _, h) in SPLITVPN_NETEXTENDER["files"].items()}
-    expected = {n: h for n, (_, h) in SPLITVPN_BARRACUDA["files"].items()}
-    sha_file = _runtime_dir() / f"{SPLITVPN_QEMU_FILE}.sha256"
-    expected["qemu-x86_64"] = sha_file.read_text().split()[0] if sha_file.is_file() else None
-    return expected
-
-
-def _local_runtime_state(vpn_type: str = "barracuda") -> dict:
-    if vpn_type == "netextender":
-        # downloaded on install when missing; True = cached locally
-        return {k: (_runtime_dir() / a["file"]).is_file()
-                for k, a in SPLITVPN_NETEXTENDER["archives"].items()}
-    return {
-        "barracuda_archive": bool(_find_barracuda_archive()),
-        "qemu": (_runtime_dir() / SPLITVPN_QEMU_FILE).is_file(),
-    }
-
-
-def _fetch_pinned(archive: dict) -> bytes:
-    """Cached file in ``runtime/`` or a download, sha256-checked either way.
-    Downloads are cached for the next install."""
-    import urllib.request
-
-    path = _runtime_dir() / archive["file"]
-    if path.is_file():
-        data = path.read_bytes()
-        if hashlib.sha256(data).hexdigest() == archive["sha256"]:
-            return data
-        log.warning(f"Split VPN runtime: cached {path.name} has the wrong checksum, downloading again")
-    last_err = None
-    for url in [archive["url"], *([archive["fallback"]] if archive.get("fallback") else [])]:
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "flint-vpn-manager"})
-            with urllib.request.urlopen(req, timeout=120) as resp:
-                data = resp.read()
-        except OSError as e:
-            last_err = e
-            log.warning(f"Split VPN runtime: download of {archive['file']} from {url} failed: {e}")
-            continue
-        if hashlib.sha256(data).hexdigest() != archive["sha256"]:
-            last_err = ValueError(f"Checksum mismatch for downloaded {archive['file']}")
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
-        return data
-    raise ValueError(f"Could not get {archive['file']}: {last_err}")
-
-
-def _extract_member(url: str, data: bytes, member: str) -> bytes:
-    if url.endswith(".deb"):
-        return _extract_from_deb(data, member)
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tf:
-        f = tf.extractfile(member)
-        if f is None:
-            raise ValueError(f"{member} not found in archive")
-        return f.read()
-
-
-def _extract_from_deb(data: bytes, member: str) -> bytes:
-    """Minimal ``ar`` reader → data.tar.* → member."""
-    if not data.startswith(b"!<arch>\n"):
-        raise ValueError("Not a .deb archive")
-    pos = 8
-    while pos + 60 <= len(data):
-        header = data[pos:pos + 60]
-        name = header[:16].decode().strip().rstrip("/")
-        size = int(header[48:58].decode().strip())
-        body = data[pos + 60:pos + 60 + size]
-        if name.startswith("data.tar"):
-            raw = lzma.decompress(body) if name.endswith(".xz") else body
-            with tarfile.open(fileobj=io.BytesIO(raw), mode="r:*") as tf:
-                f = tf.extractfile(member)
-                if f is None:
-                    raise ValueError(f"{member} not found in package")
-                return f.read()
-        pos += 60 + size + (size % 2)
-    raise ValueError("data.tar not found in .deb")

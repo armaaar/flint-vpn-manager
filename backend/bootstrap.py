@@ -61,9 +61,10 @@ def build_modules() -> list:
     from modules.activity.module import ActivityModule
     from modules.dns_filtering.module import DnsFilteringModule
     from modules.lan_access.module import LanAccessModule
+    from modules.split_vpn.module import SplitVpnModule
     from modules.vpn_bypass.module import VpnBypassModule
     return [LanAccessModule(), DnsFilteringModule(), VpnBypassModule(),
-            ActivityModule(DATA_DIR)]
+            SplitVpnModule(), ActivityModule(DATA_DIR)]
 
 
 def legacy_blueprints() -> list:
@@ -73,10 +74,9 @@ def legacy_blueprints() -> list:
     from routes.logs import logs_bp
     from routes.profiles import profiles_bp
     from routes.settings import settings_bp
-    from routes.split_vpn import split_vpn_bp
     from routes.stream import stream_bp
     return [auth_bp, profiles_bp, devices_bp, settings_bp, stream_bp,
-            logs_bp, split_vpn_bp]
+            logs_bp]
 
 
 def register_modules(app: Flask, registry) -> list:

@@ -12,9 +12,11 @@ tunnel for everything else. Two client types:
 Several split VPNs (one per slot) run at the same time, each in its own
 namespace, next to the group's Proton tunnel or without it.
 
-Code: `backend/router/facades/split_vpn.py` (router side, pure builders are
-unit-tested), `backend/services/split_vpn_service.py`, `backend/routes/split_vpn.py`,
-`backend/mcp_server/tools/split_vpn.py`, `frontend/src/lib/components/splitvpn/`.
+Code: module `backend/modules/split_vpn/` (rules in its `CLAUDE.md`):
+`adapters/outbound/router_split_vpn.py` (router side, pure builders are
+unit-tested), `application/service.py`, `domain/` (settings, records, TOTP,
+constants), `adapters/inbound/{http,mcp_tools}.py`;
+UI in `frontend/src/lib/components/splitvpn/`.
 
 ## Why it looks like this
 
@@ -144,7 +146,7 @@ through the namespace; everything else from the Work group goes via Proton.
   `libc6_2.36-9+deb12u14_arm64.deb` and `bsdutils_2.38.1-5+deb12u3_arm64.deb`
   (deb.debian.org, falling back to snapshot.debian.org by SHA-1 when the point
   release has left the pool). Each archive and each extracted file is
-  sha256-pinned in `consts.SPLITVPN_NETEXTENDER`; downloads are cached in
+  sha256-pinned in `domain/constants.py::SPLITVPN_NETEXTENDER`; downloads are cached in
   `runtime/`.
 - **IPC.** `nxcli` talks to `NEService` on TCP `:51330`, inside the namespace
   (its own loopback, so one daemon per slot). NEService keeps its settings
@@ -248,7 +250,7 @@ for every VPN:
   parsed secret: base32 + digits/period/algorithm, from a bare secret or an
   `otpauth://totp/` URI); written with the master password (UI asks for it),
   loaded into memory on unlock.
-- One-time codes are generated on demand (`backend/vpn/totp.py`, RFC 6238,
+- One-time codes are generated on demand (`modules/split_vpn/domain/totp.py`, RFC 6238,
   stdlib only) and never stored. If the current code has <10s left the
   connect waits for the next window (the emulated handshake is slow).
 
@@ -260,8 +262,8 @@ for every VPN:
 - **reapply_all** runs on unlock and after every change, for all enabled VPNs
   with groups, tunnel up or not (fail-closed semantics). dnsmasq is only
   restarted when the snippet content changed (restart blips DNS for everyone).
-- **Auto-connect monitor** (`SplitVpnService.start_monitor`, started on
-  unlock, stopped on lock): every 60s, for enabled VPNs with `auto_connect`
+- **Auto-connect monitor** (the module's `split-vpn-monitor` job running
+  `SplitVpnService.check_and_reconnect`, started on unlock, stopped on lock): every 60s, for enabled VPNs with `auto_connect`
   and stored password + TOTP, reconnects when the tunnel is down. Failures
   back off exponentially (2 min → 1 h) so a wrong password can't lock the
   account. A manual disconnect pauses it until the next manual connect.
@@ -276,7 +278,7 @@ host and kept in the gitignored `runtime/` folder (see `tools/qemu/README.md`):
 
 | File in `runtime/` | Source | Check |
 |---|---|---|
-| `VPNClient_5.3.10_Linux.tar.gz` | Barracuda download portal (dlportal.barracudanetworks.com → NAC / VPN Client, account required). May also sit in the repo root or `~/Downloads`. | archive sha256 pinned in `consts.SPLITVPN_BARRACUDA`, plus per-binary sha256 for `barracudavpn` and `barracudavpn-daemon` (extracted from the `.deb` inside) |
+| `VPNClient_5.3.10_Linux.tar.gz` | Barracuda download portal (dlportal.barracudanetworks.com → NAC / VPN Client, account required). May also sit in the repo root or `~/Downloads`. | archive sha256 pinned in `domain/constants.py::SPLITVPN_BARRACUDA`, plus per-binary sha256 for `barracudavpn` and `barracudavpn-daemon` (extracted from the `.deb` inside) |
 | `qemu-x86_64-flint` (+ `.sha256`) | `tools/qemu/build.sh` (Docker): Debian's qemu 10.0.13 (hash-checked source) + `tools/qemu/rtnetlink-passthrough.patch`, static ARM64 | must match its `.sha256` |
 
 Why the qemu patch: stock qemu-user rejects rtnetlink message types it has no

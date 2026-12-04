@@ -5,7 +5,7 @@ from flask import Blueprint, request, jsonify
 import persistence.profile_store as ps
 from services.vpn_service import NotFoundError
 from routes._helpers import require_unlocked, get_service, log
-from service_registry import registry as _registry
+from shared.events import AssignmentChanged, bus
 
 devices_bp = Blueprint("devices", __name__)
 
@@ -53,10 +53,8 @@ def api_assign_device(mac):
 
     try:
         get_service().assign_device(mac, profile_id)
-        try:
-            _registry.get_split_vpn_service().on_assignment_changed()
-        except Exception as e:
-            log.warning(f"Split VPN refresh after assigning {mac} failed: {e}")
+        # Modules react (split VPN refreshes its device sets, …)
+        bus.publish(AssignmentChanged(mac, profile_id))
         return jsonify({"success": True})
     except NotFoundError:
         return jsonify({"error": "Profile not found"}), 404

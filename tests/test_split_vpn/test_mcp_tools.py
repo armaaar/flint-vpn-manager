@@ -9,7 +9,7 @@ import pytest
 from mcp.server.fastmcp import FastMCP
 
 from mcp_server.api_client import FlintAPI
-from mcp_server.tools import split_vpn
+from modules.split_vpn.adapters.inbound import mcp_tools as split_vpn
 
 
 @pytest.fixture

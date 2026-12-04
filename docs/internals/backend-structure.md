@@ -4,7 +4,7 @@ The backend is a **modular monolith** in transition
 ([ADR 0001](../adr/0001-modular-monolith-hexagonal.md)):
 
 - `modules/<name>/` — bounded-context modules, hexagonal inside (domain /
-  application + ports / adapters). Today: `activity`, `vpn_bypass`, `lan_access`, `dns_filtering`. Rules:
+  application + ports / adapters). Today: `activity`, `vpn_bypass`, `lan_access`, `dns_filtering`, `split_vpn`. Rules:
   [backend/modules/CLAUDE.md](../../backend/modules/CLAUDE.md).
 - `shared/` — the shared kernel: SSH transport + `CommandGuard`, generic CLI
   tools, router-resource coordinators, `Module` protocol, `BackgroundJob`.
@@ -50,6 +50,7 @@ backend/
 │   ├── vpn_bypass/                 # VPN bypass exceptions (FVPN_BYPASS chain, table 1008, presets)
 │   ├── lan_access/                 # LAN networks, zone forwardings, isolation, IPv6, device exceptions
 │   ├── dns_filtering/              # ad/tracker blocklist → addn-hosts in per-group dnsmasq; daily refresh
+│   ├── split_vpn/                  # third-party VPNs (Barracuda, NetExtender) in router netns, per group/destination
 │   └── activity/                   # per-device DNS / connection / usage history (DuckDB)
 │       ├── module.py               # public API + wiring (ActivityModule)
 │       ├── domain/                 # pure parsers, attribution, ingest
@@ -331,6 +332,7 @@ tests/
 ├── test_noint_sync.py              # NoInternet sync tests
 ├── test_lan_access/                # lan_access module: service, router adapter, http, module
 ├── test_dns_filtering/             # dns_filtering module: service, router adapter, http, module
+├── test_split_vpn/                 # split_vpn module: service, router adapter, runtime, totp, http, mcp, module
 ├── test_protocol_limits.py         # Protocol limits tests
 ├── test_latency_probe.py           # Latency probe tests
 ├── test_proton_api.py              # ProtonVPN API tests

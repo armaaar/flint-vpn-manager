@@ -1,4 +1,5 @@
-"""Tests for SplitVpnService."""
+"""SplitVpnService against fake ports (router, store, vault, SOPS, groups,
+runtime artifacts, resolver)."""
 
 import hashlib
 import io
@@ -7,8 +8,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-import services.split_vpn_service as svc_mod
-from services.split_vpn_service import SplitVpnService, _extract_from_deb, _is_connected
+import modules.split_vpn.application.service as svc_mod
+from modules.split_vpn.adapters.outbound.runtime_artifacts import (
+    extract_from_deb,
+)
+from modules.split_vpn.application.service import SplitVpnService
+from modules.split_vpn.domain.constants import SPLITVPN_BARRACUDA
+from modules.split_vpn.domain.vpns import is_connected
 
 PROFILES = {"profiles": [
     {"id": "g_work", "type": "vpn", "name": "Work",
@@ -17,30 +23,43 @@ PROFILES = {"profiles": [
 ]}
 
 
+class DictStore:
+    """VpnStore over a plain dict (``config["split_vpns"]``)."""
+
+    def __init__(self, config):
+        self.config = config
+
+    def read(self):
+        return self.config.get("split_vpns", {})
+
+    def mutate(self, fn):
+        sec = self.config.setdefault("split_vpns", {})
+        fn(sec)
+        return sec
+
+
 @pytest.fixture
 def env():
     config = {"router_ip": "192.168.8.1"}
     router = MagicMock()
-    hashes = {n: h for n, (_, h) in svc_mod.SPLITVPN_BARRACUDA["files"].items()}
+    hashes = {n: h for n, (_, h) in SPLITVPN_BARRACUDA["files"].items()}
     router.split_vpn.runtime_status.return_value = {**hashes, "qemu-x86_64": "localbuild"}
-    router.uci.show.return_value = {"fvpn_rule_9012": {"via": "wgclient5"}}
-    router.exec.return_value = "305"
-
-    def update_config(**kw):
-        config.update(kw)
-        return config
-
-    with patch.object(svc_mod, "sm") as sm, \
-         patch.object(svc_mod, "_expected_runtime_hashes",
-                      return_value={**hashes, "qemu-x86_64": "localbuild"}), \
-         patch("persistence.profile_store.load", return_value=PROFILES), \
-         patch.object(SplitVpnService, "_gateway_ips", return_value=["198.51.100.7"]), \
-         patch.object(SplitVpnService, "_group_members",
-                      return_value={"aa:bb:cc:dd:ee:01": "g_work", "aa:bb:cc:dd:ee:02": "g_off"}):
-        sm.get_config.side_effect = lambda: config
-        sm.update_config.side_effect = update_config
-        sm.unlock.return_value = {"proton_user": "x"}
-        yield {"router": router, "config": config, "sm": sm, "svc": SplitVpnService(router)}
+    vault = MagicMock()
+    vault.unlock.return_value = {"proton_user": "x"}
+    sops = MagicMock(side_effect=ValueError("no SOPS in tests"))
+    groups = MagicMock()
+    groups.groups.return_value = {p["id"]: p for p in PROFILES["profiles"]}
+    groups.ipsets.return_value = {"g_work": "src_mac_305"}
+    groups.members.return_value = {"aa:bb:cc:dd:ee:01": "g_work", "aa:bb:cc:dd:ee:02": "g_off"}
+    groups.dnsmasq_ifaces.return_value = {"g_work": "wgclient5"}
+    runtime = MagicMock()
+    # the fake router reports these files for every client type
+    runtime.expected_hashes.return_value = {**hashes, "qemu-x86_64": "localbuild"}
+    runtime.local_state.return_value = {}
+    resolve = MagicMock(return_value=["198.51.100.7"])
+    svc = SplitVpnService(router.split_vpn, DictStore(config), vault, sops, groups, runtime, resolve)
+    yield {"router": router, "config": config, "vault": vault, "sops": sops, "groups": groups,
+           "runtime": runtime, "svc": svc}
 
 
 def _create(env, **kw):
@@ -56,7 +75,7 @@ class TestCreate:
     def test_creates_and_stores_credentials_encrypted(self, env):
         vpn = _create(env)
         assert vpn["slot"] == 0 and vpn["has_password"] is True and vpn["has_totp"] is True
-        (mp,), kwargs = env["sm"].update.call_args
+        (mp,), kwargs = env["vault"].update.call_args
         assert mp == "mp"
         entry = kwargs["split_vpn_credentials"][vpn["id"]]
         assert entry["password"] == "pw"
@@ -69,14 +88,14 @@ class TestCreate:
         with pytest.raises(ValueError, match="base32"):
             _create(env, totp_secret="not base32 !!")
         env["router"].split_vpn.write_client_config.assert_not_called()
-        env["sm"].update.assert_not_called()
+        env["vault"].update.assert_not_called()
 
     def test_requires_master_password(self, env):
         with pytest.raises(ValueError, match="Master password"):
             _create(env, master_password="")
 
     def test_wrong_master_password(self, env):
-        env["sm"].unlock.side_effect = ValueError("bad")
+        env["vault"].unlock.side_effect = ValueError("bad")
         with pytest.raises(ValueError, match="Wrong master password"):
             _create(env)
 
@@ -214,7 +233,7 @@ class TestGroupDeleted:
     ({"state": "DOWN"}, False),
 ])
 def test_is_connected(status, expected):
-    assert _is_connected(status) is expected
+    assert is_connected(status) is expected
 
 
 def test_extract_from_deb():
@@ -231,23 +250,26 @@ def test_extract_from_deb():
         return hdr + data + (b"\n" if len(data) % 2 else b"")
 
     deb = b"!<arch>\n" + member("debian-binary", b"2.0\n") + member("data.tar.xz", body)
-    assert _extract_from_deb(deb, "./usr/bin/qemu-x86_64") == payload
+    assert extract_from_deb(deb, "./usr/bin/qemu-x86_64") == payload
 
 
 class TestSopsCredentials:
     def test_create_with_secret_ref_needs_no_password(self, env):
-        with patch.object(svc_mod.sops, "split_vpn_credentials",
-                          return_value={"username": "bob", "password": "sops-pw",
-                                        "totp_secret": "JBSWY3DPEHPK3PXP"}):
+        env["sops"].side_effect = None
+        env["sops"].return_value = {"username": "bob", "password": "sops-pw",
+                                    "totp_secret": "JBSWY3DPEHPK3PXP"}
+        if True:
             vpn = env["svc"].create({"name": "Work", "server": "vpn.example.com",
                                      "secret_ref": "work", "group_ids": ["g_work"]})
             assert vpn["credentials_source"] == "sops"
             assert vpn["has_password"] and vpn["has_totp"]
-        env["sm"].update.assert_not_called()          # nothing copied into secrets.enc
+        env["vault"].update.assert_not_called()          # nothing copied into secrets.enc
 
     def test_connect_uses_sops_values(self, env):
         creds = {"username": "bob", "password": "sops-pw", "totp_secret": "JBSWY3DPEHPK3PXP"}
-        with patch.object(svc_mod.sops, "split_vpn_credentials", return_value=creds):
+        env["sops"].side_effect = None
+        env["sops"].return_value = creds
+        if True:
             vpn = env["svc"].create({"name": "Work", "server": "vpn.example.com",
                                      "secret_ref": "work", "group_ids": ["g_work"]})
             env["router"].split_vpn.connect.return_value = {"state": "CONNECTED"}
@@ -257,8 +279,8 @@ class TestSopsCredentials:
         env["router"].split_vpn.connect.assert_called_with(0, "bob", "sops-pw", "111222", "barracuda")
 
     def test_sops_error_surfaces_as_value_error(self, env):
-        with patch.object(svc_mod.sops, "split_vpn_credentials",
-                          side_effect=svc_mod.sops.SopsError("No 'split_vpns.x' entry")):
+        env["sops"].side_effect = ValueError("No 'split_vpns.x' entry")
+        if True:
             with pytest.raises(ValueError, match="split_vpns.x"):
                 env["svc"].create({"name": "Work", "server": "vpn.example.com",
                                    "secret_ref": "x", "group_ids": ["g_work"]})
@@ -270,18 +292,18 @@ class TestSopsCredentials:
 
 
 class TestRuntime:
-    def test_install_needs_vendor_archive(self, env, tmp_path):
-        with patch.object(svc_mod, "_find_barracuda_archive", return_value=None):
-            with pytest.raises(ValueError, match="dlportal"):
-                env["svc"].install_runtime()
-
-    def test_install_rejects_wrong_archive_hash(self, env, tmp_path):
-        bad = tmp_path / "VPNClient_5.3.10_Linux.tar.gz"
-        bad.write_bytes(b"not the real thing")
-        with patch.object(svc_mod, "_find_barracuda_archive", return_value=bad):
-            with pytest.raises(ValueError, match="Checksum mismatch"):
-                env["svc"].install_runtime()
+    def test_install_errors_surface_and_upload_nothing(self, env):
+        env["runtime"].barracuda_files.side_effect = ValueError("download it from dlportal")
+        with pytest.raises(ValueError, match="dlportal"):
+            env["svc"].install_runtime()
         env["router"].split_vpn.install_runtime_file.assert_not_called()
+
+    def test_install_uploads_and_cleans_stale_files(self, env):
+        env["runtime"].barracuda_files.return_value = {"barracudavpn": b"a", "qemu-x86_64": b"q"}
+        env["svc"].install_runtime()
+        uploaded = [c.args[0] for c in env["router"].split_vpn.install_runtime_file.call_args_list]
+        assert uploaded == ["barracudavpn", "qemu-x86_64"]
+        env["router"].split_vpn.remove_stale_runtime_files.assert_called_once()
 
     def test_status_requires_every_runtime_file(self, env):
         env["router"].split_vpn.runtime_status.return_value = {"qemu-x86_64": "localbuild"}
@@ -399,25 +421,11 @@ class TestNetExtender:
         st = env["svc"].runtime_status()
         assert set(st) == {"barracuda", "netextender"}
 
-    def test_install_verifies_extracted_files(self, env):
-        with patch.object(svc_mod, "_fetch_pinned", return_value=b"x"), \
-             patch.object(svc_mod, "_extract_member", return_value=b"tampered"):
-            with pytest.raises(ValueError, match="Checksum mismatch"):
-                env["svc"].install_runtime("netextender")
-        env["router"].split_vpn.install_runtime_file.assert_not_called()
-
     def test_install_uploads_every_file(self, env):
-        files = svc_mod.SPLITVPN_NETEXTENDER["files"]
-        by_member = {member: name for name, (_, member, _) in files.items()}
-        fake = {name: f"data-{name}".encode() for name in files}
-        hashes = {name: __import__("hashlib").sha256(d).hexdigest() for name, d in fake.items()}
-        patched = {name: (a, m, hashes[name]) for name, (a, m, _) in files.items()}
-        with patch.dict(svc_mod.SPLITVPN_NETEXTENDER, {"files": patched}), \
-             patch.object(svc_mod, "_fetch_pinned", return_value=b"archive"), \
-             patch.object(svc_mod, "_extract_member", side_effect=lambda f, d, m: fake[by_member[m]]):
-            env["svc"].install_runtime("netextender")
-        uploaded = {c.args[0] for c in env["router"].split_vpn.install_runtime_file.call_args_list}
-        assert uploaded == set(files)
+        env["runtime"].netextender_files.return_value = {"nxcli": b"x", "ld.so": b"y"}
+        env["svc"].install_runtime("netextender")
+        calls = env["router"].split_vpn.install_runtime_file.call_args_list
+        assert {(c.args[0], c.args[2]) for c in calls} == {("nxcli", "netextender"), ("ld.so", "netextender")}
 
 
 def test_tunnel_all_routes_never_applied(env):

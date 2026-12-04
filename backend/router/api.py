@@ -168,13 +168,6 @@ class RouterAPI(RouterSsh):
         return self._openvpn_facade
 
     @property
-    def split_vpn(self):
-        if not hasattr(self, "_split_vpn_facade"):
-            from router.facades.split_vpn import RouterSplitVpn
-            self._split_vpn_facade = RouterSplitVpn(self.uci, self)
-        return self._split_vpn_facade
-
-    @property
     def proton_wg(self):
         if not hasattr(self, "_proton_wg_facade"):
             from router.facades.proton_wg import RouterProtonWG

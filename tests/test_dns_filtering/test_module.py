@@ -50,11 +50,11 @@ def test_filter_targets_bridge(monkeypatch):
     from modules.dns_filtering.adapters.outbound import legacy_bridges
     import persistence.profile_store as ps
     monkeypatch.setattr(ps, "load", lambda: {"profiles": [
-        {"adblock": True, "type": "vpn", "router_info": {"vpn_protocol": "wireguard", "rule_name": "fvpn_rule_1"}},
-        {"adblock": True, "type": "vpn", "router_info": {"vpn_protocol": "wireguard-tcp", "tunnel_name": "protonwg0"}},
-        {"adblock": True, "type": "no_vpn"},
-        {"adblock": True, "type": "no_internet"},
-        {"adblock": False, "type": "vpn", "router_info": {"rule_name": "fvpn_rule_2"}},
+        {"id": "a", "adblock": True, "type": "vpn", "router_info": {"vpn_protocol": "wireguard", "rule_name": "fvpn_rule_1"}},
+        {"id": "b", "adblock": True, "type": "vpn", "router_info": {"vpn_protocol": "wireguard-tcp", "tunnel_name": "protonwg0"}},
+        {"id": "c", "adblock": True, "type": "no_vpn"},
+        {"id": "d", "adblock": True, "type": "no_internet"},
+        {"id": "e", "adblock": False, "type": "vpn", "router_info": {"rule_name": "fvpn_rule_2"}},
     ]})
     router = MagicMock()
     router.uci.show.return_value = {"fvpn_rule_1": {"via": "wgclient1"}, "fvpn_rule_2": {"via": "wgclient2"}}

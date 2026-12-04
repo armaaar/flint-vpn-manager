@@ -25,11 +25,11 @@ from mcp_server.tools import (
     devices,
     settings,
     logs,
-    split_vpn,
 )
 from modules.activity.adapters.inbound import mcp_tools as activity_tools
 from modules.dns_filtering.adapters.inbound import mcp_tools as adblock
 from modules.lan_access.adapters.inbound import mcp_tools as lan_access
+from modules.split_vpn.adapters.inbound import mcp_tools as split_vpn
 from modules.vpn_bypass.adapters.inbound import mcp_tools as vpn_bypass
 
 BASE_URL = os.environ.get("FLINTVPN_API_URL", "http://localhost:5000")

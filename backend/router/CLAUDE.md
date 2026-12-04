@@ -34,25 +34,4 @@ map) and the transport/coordinator rules live in `backend/shared/CLAUDE.md`.
   lets VPN-grouped devices reach other LAN bridges. Accepts are scoped to
   `-o wgclient+/ovpnclient+/protonwg+/fvsv+` (`vpn_egress_accept_rules`).
 
-## Split VPNs
-
-`facades/split_vpn.py` — read `docs/internals/split-vpn-internals.md` first.
-The Barracuda 5.3.10 client (`barracudavpn-daemon` + `barracudavpn` CLI) runs
-in netns `fvpn_sv<N>` under a patched `qemu-x86_64` (tools/qemu/); the
-generated `svctl.sh` is the only thing that starts/stops it. Daemon and CLI
-share `/tmp/fvsv<N>run` bind-mounted over `/run` (OpenWrt has no `/run`, and
-each `ip netns exec` has its own mount namespace). The tunnel is an L3 **`tap0`**
-(the namespace firewall allows `tun+` and `tap+`). Credentials reach svctl on
-stdin from a 0600 tmpfs file — never put a password or OTP in an SSH command
-string or a log (svctl itself passes them to the CLI as args, root-visible on
-the router only while it runs). OTPs come from `backend/vpn/totp.py`. Only one
-connected Barracuda instance is guaranteed (no `unshare`, so the daemon's
-message queues aren't per-slot).
-
-**NetExtender** slots (`nx.conf` in the slot dir) run SonicWall's native ARM64
-`NEService`/`nxcli` through the bundled glibc loader in `bin/nx/`
-(`ld-linux-aarch64.so.1 --library-path`, the router is musl). nxcli needs
-a pty: it runs under util-linux `script` reading a FIFO, and svctl answers
-"(I:Input Passcode, Q:Quit)" with `I`, then "Input the passcode:" with the
-OTP (each answer newline-terminated). svctl pins the gateway cert itself
-(`openssl s_client`) before running nxcli with `--always-trust`.
+Split VPNs moved to `backend/modules/split_vpn/` (see its `CLAUDE.md`).

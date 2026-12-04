@@ -74,6 +74,7 @@ containers =
     modules.activity
     modules.dns_filtering
     modules.lan_access
+    modules.split_vpn
     modules.vpn_bypass
 
 [importlinter:contract:domain-is-pure]

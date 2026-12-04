@@ -58,4 +58,5 @@ modules/<name>/
 | `vpn_bypass` | migrated — bypass exceptions + presets; reacts to `GroupDeleted` |
 | `lan_access` | migrated — networks, zone rules, isolation, IPv6, device exceptions; publishes `NetworksChanged`; `RouterAPI.lan_access` returns its adapter for legacy readers |
 | `dns_filtering` | migrated — blocklist settings/download/upload, daily refresh job, re-targets dnsmasq on `GroupChanged` |
-| `split_vpn`, `devices`, `vpn_routing` | still legacy (`services/`, `router/facades/`, `routes/`); migrate one per commit, smallest first |
+| `split_vpn` | migrated — CRUD, credentials, connect, routing, auto-connect/presence monitor job; reacts to `GroupDeleted`, `AssignmentChanged` |
+| `devices`, `vpn_routing` | still legacy (`services/`, `router/facades/`, `routes/`); migrate one per commit, smallest first |

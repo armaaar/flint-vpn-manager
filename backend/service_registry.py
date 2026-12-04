@@ -32,7 +32,6 @@ class ServiceRegistry:
         self.session_unlocked: bool = False
         # Decrypted secrets of the current session (re-unlock on router change).
         self.secrets: Optional[dict] = None
-        self._split_vpn_service = None
         # Bounded-context modules (backend/modules/*), registered at startup.
         self.modules: list = []
 
@@ -63,13 +62,6 @@ class ServiceRegistry:
         """A registered module by name (None if absent)."""
         return next((m for m in self.modules if getattr(m, "name", None) == name), None)
 
-    def get_split_vpn_service(self):
-        """Lazy-init and return the SplitVpnService instance."""
-        if self._split_vpn_service is None:
-            from services.split_vpn_service import SplitVpnService
-            self._split_vpn_service = SplitVpnService(self.get_router())
-        return self._split_vpn_service
-
     def unlock_modules(self, ctx) -> None:
         """Run every module's on_unlock; one failing never blocks the others."""
         import logging
@@ -94,7 +86,6 @@ class ServiceRegistry:
         self.session_unlocked = False
         self.secrets = None
         self.service = None
-        self._split_vpn_service = None
 
 
 # Module-level singleton (one per process).
