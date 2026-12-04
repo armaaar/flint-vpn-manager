@@ -13,6 +13,8 @@ enforced by `.importlinter` (`tests/architecture`).
 | `router/coordination/` | one owner per shared router resource: `uci_transaction`/`uci_atomic`, tunnel IDs, `DnsmasqInstances`, `Ipv6Forward`, `ChainOrder`, firewall reloads |
 | `module.py` | `Module` protocol + `UnlockContext` |
 | `jobs.py` | `BackgroundJob` (interval daemon thread) |
+| `events.py` | in-process `EventBus` (`bus`) + events (`GroupDeleted`, `GroupChanged`, `AssignmentChanged`, `DevicesChanged`, `NetworksChanged`) — modules react to each other through these, never by calling each other from routes |
+| `persistence/config_store.py` | `ConfigStore`: locked, atomic (`os.replace`) read-modify-write of `config.json`; `mutate(fn)` for nested sections |
 
 `backend/router/tools/*` and `backend/router/tunnel_id_alloc.py` are
 `sys.modules` aliases of the moved modules — import from `shared` in new code.

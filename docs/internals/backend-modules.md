@@ -7,10 +7,11 @@ their own `CLAUDE.md` and internals doc. Today: `activity` →
 [activity-internals.md](activity-internals.md). Shared kernel
 (`backend/shared/`) → [backend/shared/CLAUDE.md](../../backend/shared/CLAUDE.md).
 
-### `composition.py` — composition root
-`build_modules()` returns the module list (`ActivityModule`). The registry
-calls each module's `on_unlock(ctx)` / `on_lock()` from `routes.auth`, and
-`app.py` registers each module's blueprint.
+### `bootstrap.py` — composition root + app factory
+`create_app()` configures logging, registers the legacy blueprints and every
+module (`build_modules()`: blueprint + `on_unlock(ctx)` / `on_lock()` hooks run
+by the registry), and serves the static frontend. `start_sops_auto_unlock()`
+unlocks from SOPS at startup. `app.py` is only the entry point.
 
 ## Top-Level Modules
 

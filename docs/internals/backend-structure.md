@@ -9,8 +9,9 @@ The backend is a **modular monolith** in transition
 - `shared/` — the shared kernel: SSH transport + `CommandGuard`, generic CLI
   tools, router-resource coordinators, `Module` protocol, `BackgroundJob`.
   Rules: [backend/shared/CLAUDE.md](../../backend/shared/CLAUDE.md).
-- `composition.py` — builds the module list; the registry calls each
-  module's `on_unlock`/`on_lock` and `app.py` registers its blueprint.
+- `bootstrap.py` — composition root + Flask app factory: logging, legacy
+  blueprints, modules (blueprint + `on_unlock`/`on_lock`), SOPS auto-unlock.
+  `app.py` is only the entry point.
 - **Legacy packages** (`routes`, `router`, `services`, `vpn`, `persistence`,
   `background`, `proton_vpn`) — the original layer-per-technology layout,
   described below. They migrate into modules one at a time (plan order:
@@ -31,8 +32,8 @@ lives there.
 
 ```
 backend/
-├── app.py                          # Flask entry point (~84 lines: logging + blueprint registration)
-├── composition.py                  # build_modules(): the module list (composition root, grows in Phase 3)
+├── app.py                          # entry point: app = bootstrap.create_app()
+├── bootstrap.py                    # composition root + app factory (logging, blueprints, modules, auto-unlock)
 ├── consts.py                       # Shared constants (protocols, profile types, health states)
 ├── service_registry.py             # Runtime singleton lifecycle (RouterAPI, ProtonAPI, VPNService, LanAccessService)
 │

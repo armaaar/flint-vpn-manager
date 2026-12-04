@@ -16,7 +16,8 @@ class TestGetSettings:
 
 class TestUpdateSettings:
     def test_updates_config(self, client, mock_registry):
-        with patch("routes.settings.sm") as mock_sm:
+        with patch("routes.settings.sm") as mock_sm, \
+                patch("routes.auth.restart_session_for_new_router"):
             mock_sm.update_config.return_value = {"router_ip": "192.168.8.2"}
             resp = client.put("/api/settings", json={"router_ip": "192.168.8.2"})
         assert resp.status_code == 200
@@ -28,11 +29,25 @@ class TestUpdateSettings:
         assert resp.status_code == 200
         mock_registry.get_proton.return_value.set_alternative_routing.assert_called_once()
 
-    def test_resets_router_on_ip_change(self, client, mock_registry):
-        with patch("routes.settings.sm") as mock_sm:
+    def test_restarts_session_on_ip_change(self, client, mock_registry):
+        with patch("routes.settings.sm") as mock_sm, \
+                patch("routes.auth.restart_session_for_new_router") as restart:
             mock_sm.update_config.return_value = {"router_ip": "192.168.9.1"}
-            resp = client.put("/api/settings", json={"router_ip": "192.168.9.1"})
-        assert mock_registry.router is None  # Should have been reset
+            client.put("/api/settings", json={"router_ip": "192.168.9.1"})
+        restart.assert_called_once()
+
+    def test_restart_session_relocks_and_reunlocks_with_cached_secrets(self, mock_registry):
+        import routes.auth as auth
+        old_router = mock_registry.router
+        mock_registry.secrets = {"proton_user": "x"}
+        with patch.object(auth, "_registry", mock_registry), \
+                patch.object(auth, "lock_session") as lock, \
+                patch.object(auth, "_start_session") as start:
+            auth.restart_session_for_new_router()
+        lock.assert_called_once()
+        old_router.disconnect.assert_called_once()
+        assert mock_registry.router is None
+        start.assert_called_once_with({"proton_user": "x"})
 
 
 class TestServerPreferences:

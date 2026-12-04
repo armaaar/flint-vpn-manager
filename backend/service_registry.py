@@ -30,6 +30,8 @@ class ServiceRegistry:
         self.router: Optional[RouterAPI] = None
         self.service: Optional[VPNService] = None
         self.session_unlocked: bool = False
+        # Decrypted secrets of the current session (re-unlock on router change).
+        self.secrets: Optional[dict] = None
         self._lan_service = None
         self._bypass_service = None
         self._split_vpn_service = None
@@ -102,6 +104,7 @@ class ServiceRegistry:
     def reset(self):
         """Called on lock — clears service but keeps router/proton for re-unlock."""
         self.session_unlocked = False
+        self.secrets = None
         self.service = None
         self._lan_service = None
         self._bypass_service = None

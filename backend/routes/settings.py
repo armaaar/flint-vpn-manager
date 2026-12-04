@@ -35,11 +35,11 @@ def api_update_settings():
         except Exception as e:
             log.warning(f"Failed to apply alternative routing setting: {e}")
 
-    # Reset router API if IP changed
+    # Router IP changed: restart the whole session against the new router
+    # (lock → reconfigure → re-unlock with the in-memory secrets).
     if "router_ip" in data:
-        _registry.router = None
-        if _registry.service is not None:
-            _registry.service.router = get_router()
+        from routes.auth import restart_session_for_new_router
+        restart_session_for_new_router()
 
     # Apply global IPv6 setting — cascades to all networks
     if "global_ipv6_enabled" in data:

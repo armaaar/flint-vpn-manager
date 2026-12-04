@@ -15,6 +15,8 @@ from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
+from shared.persistence.config_store import ConfigStore
+
 DATA_DIR = Path(__file__).parent.parent
 SECRETS_FILE = DATA_DIR / "secrets.enc"
 CONFIG_FILE = DATA_DIR / "config.json"
@@ -63,7 +65,7 @@ def setup(
 
     # Write non-sensitive config
     config = {"router_ip": router_ip}
-    CONFIG_FILE.write_text(json.dumps(config, indent=2))
+    config_store().replace(config)
 
     return secrets
 
@@ -128,16 +130,22 @@ def change_master_password(old_password: str, new_password: str) -> dict:
     return secrets
 
 
+def config_store() -> ConfigStore:
+    """The locked, atomic store for config.json (path read at call time —
+    tests repoint ``CONFIG_FILE``)."""
+    return ConfigStore(CONFIG_FILE, defaults={"router_ip": "192.168.8.1"})
+
+
 def get_config() -> dict:
     """Read non-sensitive config (router_ip etc)."""
-    if not CONFIG_FILE.exists():
-        return {"router_ip": "192.168.8.1"}
-    return json.loads(CONFIG_FILE.read_text())
+    return config_store().get()
 
 
 def update_config(**updates) -> dict:
-    """Update non-sensitive config values."""
-    config = get_config()
-    config.update(updates)
-    CONFIG_FILE.write_text(json.dumps(config, indent=2))
-    return config
+    """Update top-level non-sensitive config values (atomic, locked)."""
+    return config_store().update(**updates)
+
+
+def mutate_config(fn) -> dict:
+    """Read-modify-write config.json under its lock (nested sections, lists)."""
+    return config_store().mutate(fn)

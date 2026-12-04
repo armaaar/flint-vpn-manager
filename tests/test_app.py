@@ -1029,8 +1029,10 @@ class TestSettingsEndpoints:
 
     def test_update_settings(self, unlocked_client):
         c, _ = unlocked_client
-        resp = c.put("/api/settings", json={"router_ip": "10.0.0.1"})
+        with patch("routes.auth.restart_session_for_new_router") as restart:
+            resp = c.put("/api/settings", json={"router_ip": "10.0.0.1"})
         assert resp.json["router_ip"] == "10.0.0.1"
+        restart.assert_called_once()
 
 
 class TestOpenVPNProfileEndpoints:

@@ -50,7 +50,7 @@ def api_setup():
     return jsonify({"success": True})
 
 
-_unlock_lock = threading.Lock()
+_unlock_lock = threading.RLock()  # perform_unlock → _start_session re-enters
 
 
 def perform_unlock(master_password: str) -> None:
@@ -59,13 +59,20 @@ def perform_unlock(master_password: str) -> None:
     Raises ValueError (wrong password) or FileNotFoundError (not set up).
     """
     with _unlock_lock:
-        t_total = time.time()
-
         t = time.time()
         secrets = sm.unlock(master_password)
+        log.info(f"Unlock timing: decrypt={time.time()-t:.2f}s")
+        _start_session(secrets)
+
+
+def _start_session(secrets: dict) -> None:
+    """Bring up every service for decrypted *secrets* (unlock + re-unlock)."""
+    with _unlock_lock:
+        t_total = time.time()
+        t = time.time()
+        _registry.secrets = secrets
         _registry.session_unlocked = True
         _registry.get_split_vpn_service().load_secrets(secrets)
-        log.info(f"Unlock timing: decrypt={time.time()-t:.2f}s")
 
         # Create the VPN service
         t = time.time()
@@ -232,6 +239,13 @@ def api_lock():
     the auto-optimizer. The next request that needs an unlocked session will
     return 401 until /api/unlock is called again.
     """
+    lock_session()
+    log.info("Session locked")
+    return jsonify({"success": True})
+
+
+def lock_session() -> None:
+    """Stop every service and background job; forget the session."""
     try:
         if _registry._split_vpn_service is not None:
             _registry._split_vpn_service.stop_monitor()
@@ -247,5 +261,20 @@ def api_lock():
         stop_optimizer()
     except Exception as e:
         log.warning(f"Failed to stop optimizer on lock: {e}")
-    log.info("Session locked")
-    return jsonify({"success": True})
+
+
+def restart_session_for_new_router() -> None:
+    """Router IP changed: lock → drop the old connection → re-unlock with the
+    secrets already in memory, so *every* service and module (not just the
+    VPN service) talks to the new router."""
+    secrets = _registry.secrets
+    lock_session()
+    old = _registry.router
+    _registry.router = None
+    if old is not None:
+        try:
+            old.disconnect()
+        except Exception:
+            pass
+    if secrets is not None:
+        _start_session(secrets)

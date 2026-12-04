@@ -40,7 +40,7 @@ modules/<name>/
 1. Create the package as above; implement the `shared.module.Module`
    protocol in `module.py` (`name`, `blueprint()`, `on_unlock(ctx)`,
    `on_lock()`).
-2. Construct it in `backend/composition.py::build_modules()`.
+2. Construct it in `backend/bootstrap.py::build_modules()`.
 3. Add `modules.<name>` to the `module-layers` contract `containers` in
    `.importlinter` (the architecture test fails until you do).
 4. Router artifacts get a module prefix (`fvpn_<name>_*` chains/ipsets,
