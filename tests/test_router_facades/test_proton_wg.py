@@ -777,3 +777,30 @@ class TestGlVpnInstanceMarker:
     def test_reconcile_ignores_junk_lines(self, pwg, ssh, uci):
         ssh.exec.return_value = "mangle_rules\nprotonwg1\nwgclient1\n"
         assert pwg.reconcile_gl_vpn_instance_markers() == ["protonwg1"]
+
+
+class TestStaleChainCleanup:
+    """Last proton-wg tunnel gone: only proton-wg chains are removed."""
+
+    LISTING = (
+        "TUNNEL100_ROUTE_POLICY\nTUNNEL300_ROUTE_POLICY\nTUNNEL302_ROUTE_POLICY\n"
+        "TUNNEL306_ROUTE_POLICY\n@@GL\n"
+        "route_policy.fvpn_rule_9001.tunnel_id='300'\n"
+        "route_policy.fvpn_rule_9010.tunnel_id='306'\n"
+        "route_policy.@default[0].tunnel_id='100'\n"
+    )
+
+    def test_keeps_gl_owned_chains(self):
+        from router.facades.proton_wg import stale_proton_wg_chains
+        assert stale_proton_wg_chains(self.LISTING) == ["TUNNEL302_ROUTE_POLICY"]
+
+    def test_rebuild_without_envs_uses_busybox_grep(self, pwg, ssh, iptables):
+        def exec_(cmd, **kw):
+            if "ROUTE_POLICY" in cmd and "@@GL" in cmd:
+                assert "grep -oP" not in cmd and "grep -o 'TUNNEL[0-9]*_ROUTE_POLICY'" in cmd
+                return self.LISTING
+            return ""
+        ssh.exec.side_effect = exec_
+        pwg.rebuild_mangle_rules()
+        iptables.delete_chain.assert_called_once_with(
+            "mangle", "ROUTE_POLICY", "TUNNEL302_ROUTE_POLICY")

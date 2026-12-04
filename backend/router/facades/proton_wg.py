@@ -192,6 +192,26 @@ _NON_FORWARD_ZONES = {"wan"}
 _VPN_ZONE_PREFIXES = ("wgclient", "ovpnclient", "protonwg", "wgserver", "ovpnserver")
 
 
+
+def stale_proton_wg_chains(listing: str) -> list[str]:
+    """``TUNNELn_ROUTE_POLICY`` chains not owned by a GL route_policy rule.
+
+    *listing*: chain names, then ``@@GL``, then ``uci show route_policy``
+    ``.tunnel_id=`` lines. Used only when no proton-wg tunnel remains.
+    """
+    chains_part, _, gl_part = listing.partition("@@GL")
+    owned = {"100"}
+    for line in gl_part.splitlines():
+        if ".tunnel_id=" in line:
+            owned.add(line.split("=", 1)[1].strip().strip("'\""))
+    out = []
+    for chain in chains_part.split():
+        tid = chain[len("TUNNEL"):-len("_ROUTE_POLICY")]
+        if chain.startswith("TUNNEL") and chain.endswith("_ROUTE_POLICY") and tid.isdigit() \
+                and tid not in owned:
+            out.append(chain)
+    return out
+
 class RouterProtonWG:
     """Facade for proton-wg (WireGuard TCP/TLS) on the GL.iNet Flint 2."""
 
@@ -840,14 +860,15 @@ class RouterProtonWG:
                 f"uci delete firewall.fvpn_pwg_mangle 2>/dev/null; "
                 f"uci commit firewall 2>/dev/null; true"
             )
-            stale = self._ssh.exec(
+            # busybox grep: no -P. Chains of GL route_policy rules (kernel WG /
+            # OpenVPN share the 300–399 ID range, plus GL's own 100/201/…)
+            # belong to vpn-client — deleting them breaks those tunnels.
+            listed = self._ssh.exec(
                 "iptables -t mangle -S ROUTE_POLICY 2>/dev/null | "
-                "grep -oP 'TUNNEL\\d+_ROUTE_POLICY' | sort -u"
-            ).strip()
-            for chain in stale.splitlines():
-                chain = chain.strip()
-                if not chain or chain == "TUNNEL100_ROUTE_POLICY":
-                    continue
+                "grep -o 'TUNNEL[0-9]*_ROUTE_POLICY' | sort -u; "
+                "echo @@GL; uci -q show route_policy | grep '\\.tunnel_id=' || true"
+            )
+            for chain in stale_proton_wg_chains(listed):
                 self._iptables.delete_chain("mangle", "ROUTE_POLICY", chain)
             # Remove any orphan fvpn-mss clamp rules left in FORWARD.
             for bin_ in ("iptables", "ip6tables"):
