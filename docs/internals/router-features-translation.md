@@ -442,7 +442,7 @@ GL's `VPN_PREROUTING_HOOK` only jumps to `ROUTE_POLICY` for `-i br-lan` and `-i 
 -m mark ! --mark 0x0/0xf000 -o protonwg+   -j ACCEPT
 -m mark ! --mark 0x0/0xf000 -o fvsv+       -j ACCEPT     # split VPN veths
 ```
-Built by `vpn_egress_accept_rules()` in `backend/router/facades/lan_access.py`. **Never drop the `-o`**: the old global `-m mark ! --mark 0x0/0xf000 -j ACCEPT` also accepted marked traffic going to *other LAN bridges*, so every device in a VPN group bypassed zone isolation (see debugging-catalogue.md → "Global mark ACCEPT bypassed zone isolation"). The include deletes that legacy rule (`while iptables -D … ; do :; done`) on every run.
+Built by `vpn_egress_accept_rules()` in `backend/modules/lan_access/adapters/outbound/router_lan_access.py`. **Never drop the `-o`**: the old global `-m mark ! --mark 0x0/0xf000 -j ACCEPT` also accepted marked traffic going to *other LAN bridges*, so every device in a VPN group bypassed zone isolation (see debugging-catalogue.md → "Global mark ACCEPT bypassed zone isolation"). The include deletes that legacy rule (`while iptables -D … ; do :; done`) on every run.
 
 ---
 
@@ -876,7 +876,7 @@ iptables -t raw -L pre_dns_deal_conn_zone -n -v
 fw3 **silently ignores** zones with names > 11 chars — no error, no warning, no NAT. Flint VPN Manager format: `fvpn_` (5) + `zone_id` (≤6) = ≤11.
 
 ### Network creation (`RouterLanAccess.create_network`)
-Atomic UCI batch ([backend/router/facades/lan_access.py:426-510](backend/router/facades/lan_access.py#L426-L510)). For zone_id `iot` creating network `IoT`:
+Atomic UCI batch ([backend/modules/lan_access/adapters/outbound/router_lan_access.py](backend/modules/lan_access/adapters/outbound/router_lan_access.py)). For zone_id `iot` creating network `IoT`:
 
 ```
 wireless.fvpn_iot_2g  (wifi-iface, device=mt798611, network=fvpn_iot, ifname=ra<N>, ssid=IoT, encryption=psk2)
@@ -985,7 +985,7 @@ uci commit firewall
 /etc/init.d/firewall reload
 ```
 
-Code: `RouterLanAccess.set_zone_forwarding` ([backend/router/facades/lan_access.py:192-214](backend/router/facades/lan_access.py#L192-L214)).
+Code: `RouterLanAccess.set_zone_forwarding` ([backend/modules/lan_access/adapters/outbound/router_lan_access.py](backend/modules/lan_access/adapters/outbound/router_lan_access.py)).
 
 Router UCI is the source of truth for forwarding state; `config.json.lan_access.rules` stores UI intent.
 
@@ -1034,7 +1034,7 @@ The override is **unconditional** — installed even when the user has zero LAN 
 Written to `/etc/fvpn/lan_access_rules.sh` (iptables ACCEPT rules + LAN-destined ip rules) and registered with fw3 via `ensure_firewall_include("fvpn_lan_access", ...)`. Re-applied by `LanAccessService.reapply_all()` on unlock (always, with empty exceptions if needed) and on every `firewall reload`. Network create/delete/enable toggles also trigger `_reapply_lan_routing` so the rule set tracks the active subnet list. The ip rules are pushed at runtime by `_apply_lan_route_rules_runtime` so changes take effect without waiting for a reload.
 
 ### Stale exception pruning
-On unlock, exceptions whose IPs no longer belong to any current subnet, and forwarding rules whose zones no longer exist, are pruned. See `_prune_stale_lan_config` in [backend/services/lan_access_service.py](backend/services/lan_access_service.py).
+On unlock, exceptions whose IPs no longer belong to any current subnet, and forwarding rules whose zones no longer exist, are pruned. See `prune_stale` in [backend/modules/lan_access/domain/networks.py](backend/modules/lan_access/domain/networks.py).
 
 ### Inspect
 ```sh

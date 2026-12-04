@@ -36,6 +36,8 @@ forbidden_modules =
 [importlinter:contract:module-public-api]
 name = outside code reaches a module only through its module.py
 type = forbidden
+# Going through module.py (which wires its own adapters) is the point.
+allow_indirect_imports = True
 source_modules =
     services
     routes
@@ -70,6 +72,7 @@ layers =
     domain
 containers =
     modules.activity
+    modules.lan_access
     modules.vpn_bypass
 
 [importlinter:contract:domain-is-pure]

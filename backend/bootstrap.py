@@ -59,21 +59,21 @@ def configure_logging() -> None:
 def build_modules() -> list:
     """Construct every bounded-context module. Order = unlock order."""
     from modules.activity.module import ActivityModule
+    from modules.lan_access.module import LanAccessModule
     from modules.vpn_bypass.module import VpnBypassModule
-    return [VpnBypassModule(), ActivityModule(DATA_DIR)]
+    return [LanAccessModule(), VpnBypassModule(), ActivityModule(DATA_DIR)]
 
 
 def legacy_blueprints() -> list:
     """Blueprints of areas not yet migrated into modules."""
     from routes.auth import auth_bp
     from routes.devices import devices_bp
-    from routes.lan_access import lan_bp
     from routes.logs import logs_bp
     from routes.profiles import profiles_bp
     from routes.settings import settings_bp
     from routes.split_vpn import split_vpn_bp
     from routes.stream import stream_bp
-    return [auth_bp, profiles_bp, devices_bp, lan_bp, settings_bp, stream_bp,
+    return [auth_bp, profiles_bp, devices_bp, settings_bp, stream_bp,
             logs_bp, split_vpn_bp]
 
 

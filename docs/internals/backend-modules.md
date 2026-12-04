@@ -4,7 +4,8 @@ Detailed descriptions of the legacy Python modules (files) in the backend. For t
 
 Bounded-context **modules** (`backend/modules/<name>/`) are documented in
 their own `CLAUDE.md` and internals doc. Today: `activity` →
-[activity-internals.md](activity-internals.md). Shared kernel
+[activity-internals.md](activity-internals.md), `vpn_bypass`, `lan_access`
+(their `CLAUDE.md`). Shared kernel
 (`backend/shared/`) → [backend/shared/CLAUDE.md](../../backend/shared/CLAUDE.md).
 
 ### `bootstrap.py` — composition root + app factory
@@ -25,7 +26,7 @@ Holds `ProtonAPI`, `RouterAPI`, and `VPNService` instances plus the `session_unl
 `PROFILE_TYPES`, `LAN_STATES`, `PROTOCOLS`, `ADBLOCK_*` — used across modules to avoid magic strings.
 
 ### `mcp_server/` — MCP server for Claude AI integration
-Exposes the Flint VPN Manager REST API as 52 MCP tools so a Claude session with no project context can manage the local network. Uses `FastMCP` (from the `mcp` SDK) with stdio transport. The server is a thin HTTP client that calls `localhost:5000` — no direct service imports. Tool modules: session, groups, tunnels, servers, devices, settings, adblock, lan_access, logs.
+Exposes the Flint VPN Manager REST API as 52 MCP tools so a Claude session with no project context can manage the local network. Uses `FastMCP` (from the `mcp` SDK) with stdio transport. The server is a thin HTTP client that calls `localhost:5000` — no direct service imports. Tool modules: session, groups, tunnels, servers, devices, settings, adblock, logs, split_vpn, plus each module's `adapters/inbound/mcp_tools.py` (activity, vpn_bypass, lan_access).
 
 ---
 
@@ -69,7 +70,7 @@ One facade per router subsystem. Each receives its tool dependencies via constru
 - **`openvpn.py`** — `RouterOpenvpn(uci, service_ctl, alloc_tunnel_id, ssh)`: OVPN client config management, `.ovpn` + auth file writing, route policy rules. Client IDs: 9051-9099.
 - **`proton_wg.py`** — `RouterProtonWG(uci, ipset, iptables, iproute, service_ctl, alloc_tunnel_id, ssh)`: Full proton-wg lifecycle: process start/stop, interface creation, iproute2 routing, firewall zones, iptables mangle rules, init.d boot persistence. 4 slots (protonwg0-3). Per-tunnel dnsmasq for DNS isolation (`_start_proton_wg_dnsmasq`/`_stop_proton_wg_dnsmasq`): creates dnsmasq config, conf-dir, resolv-file, CT zone rules, and DNS REDIRECT to match the firmware's per-tunnel DNS mechanism. DNS port formula: `2000 + (mark >> 12) * 100 + 53`. Also `update_config_live()` (zero-flicker server switch) and `update_tunnel_env()` (tunnel ID healing).
 - **`adblock.py`** — `RouterAdblock(uci, ipset, iptables, service_ctl, ssh, ip6tables=None)`: Injects `addn-hosts` blocklist directives into per-tunnel dnsmasq conf-dirs (`/tmp/dnsmasq.d.<iface>/`). Each VPN tunnel's dnsmasq picks up the blocklist via its conf-dir; no-VPN uses the main dnsmasq at `/tmp/dnsmasq.d/`. `sync_adblock(ifaces)` manages snippet injection/removal and persists interface list for firewall-reload recovery. Includes one-time legacy cleanup (`_cleanup_old_redirect_infra`) for migration from the old separate-dnsmasq + ipset + iptables REDIRECT approach. Safety: snippets only injected when the blocklist file has content.
-- **`lan_access.py`** — `RouterLanAccess(uci, iptables, service_ctl, ssh)`: Network discovery from UCI wireless/network/firewall, zone forwarding rules, AP isolation, per-device iptables exceptions, network creation/deletion (with MediaTek WiFi driver reload).
+- **`lan_access`** (now `modules/lan_access/adapters/outbound/router_lan_access.py`; `RouterAPI.lan_access` still returns it) — `RouterLanAccess(uci, iptables, service_ctl, ssh)`: Network discovery from UCI wireless/network/firewall, zone forwarding rules, AP isolation, per-device iptables exceptions, network creation/deletion (with MediaTek WiFi driver reload).
 
 ---
 
@@ -92,9 +93,6 @@ Standalone `build_profile_list()` function that merges three data sources (route
 
 ### `services/device_service.py` — Device assignment, listing, and caching
 `DeviceService` handles device discovery (`build_devices_live`), assignment (`assign_device`), labeling (`set_device_label`), and TTL-based caching (`get_devices_cached`). Thread-safe cache with `threading.Lock`. Assignment logic branches by protocol: kernel WG/OVPN → `router.devices.set_device_vpn()`, proton-wg → `IpsetOps.ensure_and_add()` + local store, non-VPN → local store only.
-
-### `services/lan_access_service.py` — LAN access business logic
-Orchestrates `RouterLanAccess` (SSH/UCI) with `config.json` persistence. Separate from `VPNService` because LAN access and VPN routing are orthogonal concerns. Zone IDs are truncated to 6 characters (fw3 zone name limit is 11 chars; `fvpn_` prefix takes 5). Exceptions are persisted in `config.json` under `lan_access.exceptions` and re-applied on unlock. mDNS reflection (`_sync_mdns`) is synced on unlock, network create, and network delete.
 
 ---
 

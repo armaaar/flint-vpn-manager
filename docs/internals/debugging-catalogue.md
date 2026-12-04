@@ -216,13 +216,13 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 - **Symptom**: Pantum printer on static IP `192.168.10.225` was in ARP and had exceptions defined, but never appeared in the network device list.
 - **Root cause**: `LanAccessService.get_network_devices()` iterated `/tmp/dhcp.leases` only; static IPs without DHCP leases were invisible.
 - **Debug**: `cat /tmp/dhcp.leases` (no entry), `ip neigh show | grep <ip>` (REACHABLE).
-- **Fix**: Supplement DHCP leases with ARP table entries in [backend/services/lan_access_service.py](backend/services/lan_access_service.py#L69-L116).
+- **Fix**: Supplement DHCP leases with ARP table entries in `domain/networks.py::devices_in` ([backend/modules/lan_access/domain/networks.py](backend/modules/lan_access/domain/networks.py)).
 
 #### Cross-bridge LAN exception silently drops reply traffic `ACTIVE` (hard invariant)
 - **Symptom**: Added a "both directions" device exception for `192.168.8.0/24 ↔ 192.168.10.225` (Pantum printer in IoT Offline). mDNS discovery worked, forward direction worked (Surface ICMP echo reached the printer), but every reply was lost. `iptables -L FORWARD -v` showed `fvpn_lan_exc` chain accepted the request but reply counters were 0; `tcpdump` on the router showed `192.168.10.1 > 192.168.10.225: ICMP 192.168.8.209 port unreachable` for every reply.
 - **Root cause**: vpn-client installs `ip rule priority 100 from all fwmark 0x8000/0xf000 lookup 1008`, and table 1008 is just `default via <gw> dev eth1`. The `TUNNEL100_ROUTE_POLICY` "last sort default policy" stamps mark `0x8000` on any packet without a tunnel mark — which includes every device in a `no_internet` group (the printer's MAC is in `fvpn_noint_macs`, no other tunnel matches it). So reply packets from the printer to the Trusted subnet got fwmark-routed via WAN, where `FVPN_NOINT` immediately rejected them with `icmp-port-unreachable` (`out eth1` + src MAC in `fvpn_noint_macs`). Forward direction worked because the originator was in `Trusted` (mark `0x2000`), and rule 800 `lookup 9910 suppress_prefixlength 0` won for specific-prefix LAN destinations. The Flint LAN exception only patches the FORWARD filter chain — it does NOT override policy routing — so the exception alone is half-broken.
 - **Debug**: `iptables -L FVPN_NOINT -v` showed counts climbing on every ping reply; `ip rule show` exposed the priority-100 fwmark rule before priority-800 LAN lookup; `ip route get 192.168.8.209 from 192.168.10.225 iif br-fvpn_iot mark 0x8000` returned `via 10.0.1.1 dev eth1 table 1008`.
-- **Fix**: Install priority-50 ip rules for every LAN subnet so any traffic destined to a LAN always uses table 9910 regardless of fwmark. Applied at runtime by `RouterLanAccess._apply_lan_route_rules_runtime` and persisted via the fw3 include `/etc/fvpn/lan_access_rules.sh` so they're re-installed on every `firewall reload` and on boot. See class-level comment block in [backend/router/facades/lan_access.py](backend/router/facades/lan_access.py).
+- **Fix**: Install priority-50 ip rules for every LAN subnet so any traffic destined to a LAN always uses table 9910 regardless of fwmark. Applied at runtime by `RouterLanAccess._apply_lan_route_rules_runtime` and persisted via the fw3 include `/etc/fvpn/lan_access_rules.sh` so they're re-installed on every `firewall reload` and on boot. See class-level comment block in [backend/modules/lan_access/adapters/outbound/router_lan_access.py](backend/modules/lan_access/adapters/outbound/router_lan_access.py).
 - **Caveat**: `ip rule add` doesn't deduplicate — if added twice you end up with two identical rules. The script uses `while ip rule del priority 50 to <subnet>; do :; done` then `ip rule add` to stay idempotent across firewall reloads.
 
 #### ChromeCast no internet — locally-emitted DNS replies leaked to WAN `ACTIVE` (hard invariant)
@@ -271,12 +271,12 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 #### fw3 silently ignores zones with names > 11 chars `ACTIVE` (hard invariant)
 - **Symptom**: Newly-created zone had no firewall rules, no NAT; no error anywhere.
 - **Root cause**: fw3 silently ignores zones where `name` exceeds 11 characters.
-- **Fix**: Flint VPN Manager uses `fvpn_` (5) + zone_id (≤6). `LanAccessService.create_network()` in [backend/services/lan_access_service.py:155](backend/services/lan_access_service.py#L155) truncates and handles collisions.
+- **Fix**: Flint VPN Manager uses `fvpn_` (5) + zone_id (≤6). `LanAccessService.create_network()` in `domain/networks.py::new_zone_id` ([backend/modules/lan_access/domain/networks.py](backend/modules/lan_access/domain/networks.py)) truncates and handles collisions.
 
 #### MediaTek `mt_wifi` driver doesn't reload `BssidNum` from `.dat` files `ACTIVE` (hard invariant)
 - **Symptom**: After editing `/etc/wireless/mediatek/mt7986-ax6000.dbdc.b*.dat`, `wifi reload` didn't create new `ra<N>`/`rax<N>` interfaces.
 - **Root cause**: `mt_wifi` reads `BssidNum` only at module load time. `wifi reload` and `wifi down/up` don't re-load the module.
-- **Fix**: Full driver cycle — `wifi down → rmmod mtk_warp_proxy → rmmod mt_wifi → insmod mt_wifi → insmod mtk_warp_proxy → wifi up → firewall reload`. ~15s WiFi outage for ALL clients on ALL bands. Must run detached (`&`) over SSH because the WiFi drop kills the SSH session. [backend/router/facades/lan_access.py:545-564](backend/router/facades/lan_access.py#L545-L564). **Firmware < 4.11 only**: on 4.11+ the module unload panics the router, so it's `sync` + reboot instead (see "`rmmod mt_wifi` panics the router on firmware 4.11").
+- **Fix**: Full driver cycle — `wifi down → rmmod mtk_warp_proxy → rmmod mt_wifi → insmod mt_wifi → insmod mtk_warp_proxy → wifi up → firewall reload`. ~15s WiFi outage for ALL clients on ALL bands. Must run detached (`&`) over SSH because the WiFi drop kills the SSH session. [backend/modules/lan_access/adapters/outbound/router_lan_access.py](backend/modules/lan_access/adapters/outbound/router_lan_access.py). **Firmware < 4.11 only**: on 4.11+ the module unload panics the router, so it's `sync` + reboot instead (see "`rmmod mt_wifi` panics the router on firmware 4.11").
 
 #### E2E tests flaky on LAN access — SSH contention `ACTIVE`
 - **Symptom**: Random LAN access E2E tests failed intermittently.
@@ -293,7 +293,7 @@ Related docs: [router-features-translation.md](router-features-translation.md), 
 #### Custom networks IPv4-only even with router IPv6 enabled `ACTIVE`
 - **Symptom**: IoT network had only a `fe80::` link-local — no DHCPv6, no RA, no global prefix.
 - **Root cause**: `create_network()` didn't set IPv6 UCI fields for new networks.
-- **Fix**: `create_network()` now includes `ip6assign='64'`, `ip6hint=<next>`, `ip6ifaceid='::1'`, `dhcp.<net>.dhcpv6='server'`, `dhcp.<net>.ra='server'`. Plus a separate `set_ipv6()` method for per-network toggling. See [backend/router/facades/lan_access.py:426-510](backend/router/facades/lan_access.py#L426-L510).
+- **Fix**: `create_network()` now includes `ip6assign='64'`, `ip6hint=<next>`, `ip6ifaceid='::1'`, `dhcp.<net>.dhcpv6='server'`, `dhcp.<net>.ra='server'`. Plus a separate `set_ipv6()` method for per-network toggling. See [backend/modules/lan_access/adapters/outbound/router_lan_access.py](backend/modules/lan_access/adapters/outbound/router_lan_access.py).
 
 #### IPv6 leaks past VPN tunnels `ACTIVE`
 - **Symptom**: VPN-assigned devices could leak real IPv6 addresses despite kill switch.

@@ -32,7 +32,6 @@ class ServiceRegistry:
         self.session_unlocked: bool = False
         # Decrypted secrets of the current session (re-unlock on router change).
         self.secrets: Optional[dict] = None
-        self._lan_service = None
         self._split_vpn_service = None
         # Bounded-context modules (backend/modules/*), registered at startup.
         self.modules: list = []
@@ -60,12 +59,9 @@ class ServiceRegistry:
             raise RuntimeError("Service not initialized. Unlock first.")
         return self.service
 
-    def get_lan_service(self):
-        """Lazy-init and return the LanAccessService instance."""
-        if self._lan_service is None:
-            from services.lan_access_service import LanAccessService
-            self._lan_service = LanAccessService(self.get_router())
-        return self._lan_service
+    def module(self, name: str):
+        """A registered module by name (None if absent)."""
+        return next((m for m in self.modules if getattr(m, "name", None) == name), None)
 
     def get_split_vpn_service(self):
         """Lazy-init and return the SplitVpnService instance."""
@@ -98,7 +94,6 @@ class ServiceRegistry:
         self.session_unlocked = False
         self.secrets = None
         self.service = None
-        self._lan_service = None
         self._split_vpn_service = None
 
 

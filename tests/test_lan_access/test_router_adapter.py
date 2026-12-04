@@ -1,10 +1,10 @@
-"""Tests for RouterLanAccess facade."""
+"""RouterLanAccess — the lan_access router adapter."""
 
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from router.facades.lan_access import (
+from modules.lan_access.adapters.outbound.router_lan_access import (
     RouterLanAccess,
     _band_from_device,
     _count_devices_per_subnet,
@@ -782,3 +782,76 @@ class TestSyncVpnSourceIfs:
         assert lan.sync_vpn_source_ifs(["fvpn_iot", "fvpn_work"]) is False
         uci.set.assert_not_called()
         assert not any("vpn-client restart" in c.args[0] for c in ssh.exec.call_args_list)
+
+
+# ── Facade-level tests ───────────────────────────────────────────────
+
+
+def _make_facade(uci_sections: dict[str, list[str]] = None):
+    """Create a RouterLanAccess with mocked tools.
+
+    uci_sections: mapping of config name -> list of section names returned
+    by ``uci show``.  E.g. {"wireless": ["fvpn_iot_ra1"], "firewall": ["fvpn_iot_zone"]}.
+    """
+    uci_sections = uci_sections or {}
+    ssh = MagicMock()
+
+    def _fake_exec(cmd):
+        # Handle "uci show <config>" calls
+        for config, sections in uci_sections.items():
+            if f"uci show {config}" in cmd:
+                return "\n".join(f"{config}.{s}=section" for s in sections)
+        # BssidNum check
+        if "cat" in cmd and ".dat" in cmd:
+            return "BssidNum=2"
+        return ""
+
+    ssh.exec.side_effect = _fake_exec
+    uci = MagicMock()
+    iptables = MagicMock()
+    service_ctl = MagicMock()
+    return RouterLanAccess(uci, iptables, service_ctl, ssh)
+
+
+class TestFacadeDeleteNetwork:
+    def test_prefixed_zone_id_matches_sections(self):
+        """Regression: passing 'fvpn_iot' should NOT double-prefix to 'fvpn_fvpn_iot'."""
+        facade = _make_facade({
+            "wireless": ["fvpn_iot_ra1"],
+            "network": ["fvpn_iot"],
+            "firewall": ["fvpn_iot_zone"],
+            "dhcp": ["fvpn_iot"],
+        })
+        facade.delete_network("fvpn_iot")
+
+        # The commit+delete call is second-to-last (last is wifi driver reload)
+        all_calls = [c[0][0] for c in facade._ssh.exec.call_args_list]
+        delete_cmd = next(c for c in all_calls if "uci -q delete" in c)
+        assert "fvpn_iot" in delete_cmd
+
+    def test_bare_zone_id_is_refused(self):
+        """A bare 'iot' must not be expanded to 'fvpn_iot': on GL firmware
+        'iot' is a different (built-in) network than the app's fvpn_iot."""
+        facade = _make_facade({
+            "wireless": ["fvpn_iot_ra1"],
+            "network": [],
+            "firewall": [],
+            "dhcp": [],
+        })
+        with pytest.raises(ValueError, match="Only networks created"):
+            facade.delete_network("iot")
+        assert not any("uci -q delete" in c[0][0] for c in facade._ssh.exec.call_args_list)
+
+    def test_rejects_builtin_zones(self):
+        facade = _make_facade()
+        with pytest.raises(ValueError, match="Cannot delete built-in"):
+            facade.delete_network("lan")
+        with pytest.raises(ValueError, match="Cannot delete built-in"):
+            facade.delete_network("guest")
+
+    def test_no_matching_sections_returns_silently(self):
+        facade = _make_facade({
+            "wireless": [], "network": [], "firewall": [], "dhcp": [],
+        })
+        facade.delete_network("fvpn_iot")
+        # Should not crash; no uci delete commands issued

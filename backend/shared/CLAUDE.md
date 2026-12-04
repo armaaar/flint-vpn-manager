@@ -24,7 +24,7 @@ enforced by `.importlinter` (`tests/architecture`).
 - **CommandGuard** blocks `network reload|restart`, `firewall restart`,
   `rtp2.sh`, `ifup`/`ifdown`, `conntrack -D|-F`. Opting out takes
   `exec(..., allow_unsafe=("<rule>",))` plus a comment saying why — today
-  only the new-LAN-bridge `ifup` in `router/facades/lan_access.py` does.
+  only the new-LAN-bridge `ifup` in `modules/lan_access/adapters/outbound/router_lan_access.py` does.
   Never widen the guard's allow-list to make a test pass.
 - Only connect/reconnect is locked. `exec` runs concurrently — never add a
   global exec lock (split-VPN connect takes ~180s).

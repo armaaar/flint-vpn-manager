@@ -12,7 +12,7 @@ driver reload, and write_file calls.
 import ipaddress
 import re
 
-from router.tools.uci import Uci
+from shared.router.tools.uci import Uci
 from shared.router.coordination.uci_lock import uci_atomic, uci_transaction
 
 _SAFE_NAME_RE = re.compile(r'^[a-zA-Z0-9_-]+$')

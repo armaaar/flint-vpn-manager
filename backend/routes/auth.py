@@ -143,14 +143,6 @@ def _start_session(secrets: dict) -> None:
             log.warning(f"proton-wg ipset reconciliation failed: {e}")
         log.info(f"Unlock timing: pwg_ipsets={time.time()-t:.2f}s")
 
-        # Reapply LAN access exceptions from config
-        t = time.time()
-        try:
-            _registry.get_lan_service().reapply_all()
-        except Exception as e:
-            log.warning(f"LAN access reapply on unlock failed: {e}")
-        log.info(f"Unlock timing: lan_access={time.time()-t:.2f}s")
-
         # Reapply split VPN routing (marks/tables/DNS; tunnels need an OTP)
         t = time.time()
         try:

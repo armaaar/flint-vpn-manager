@@ -45,25 +45,15 @@ def api_update_settings():
     if "global_ipv6_enabled" in data:
         try:
             router = get_router()
+            lan = _registry.module("lan_access")
+            lan_svc = lan.service() if lan else None
             if data["global_ipv6_enabled"]:
                 router.firewall.ensure_ipv6_router_enabled()
-                # Enable IPv6 on all Flint VPN Manager-managed networks
-                networks = router.lan_access.get_networks()
-                for net in networks:
-                    if not net.get("ipv6_enabled"):
-                        try:
-                            router.lan_access.set_ipv6(net["id"], True)
-                        except Exception:
-                            pass
+                if lan_svc:  # every network gets IPv6
+                    lan_svc.set_ipv6_all(True)
             else:
-                # Disable IPv6 on all networks first
-                networks = router.lan_access.get_networks()
-                for net in networks:
-                    if net.get("ipv6_enabled"):
-                        try:
-                            router.lan_access.set_ipv6(net["id"], False)
-                        except Exception:
-                            pass
+                if lan_svc:  # networks first, then the router
+                    lan_svc.set_ipv6_all(False)
                 router.firewall.disable_ipv6_router()
         except Exception as e:
             log.warning(f"Failed to apply global IPv6 setting: {e}")

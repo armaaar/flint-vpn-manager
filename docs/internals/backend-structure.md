@@ -4,7 +4,7 @@ The backend is a **modular monolith** in transition
 ([ADR 0001](../adr/0001-modular-monolith-hexagonal.md)):
 
 - `modules/<name>/` — bounded-context modules, hexagonal inside (domain /
-  application + ports / adapters). Today: `activity`, `vpn_bypass`. Rules:
+  application + ports / adapters). Today: `activity`, `vpn_bypass`, `lan_access`. Rules:
   [backend/modules/CLAUDE.md](../../backend/modules/CLAUDE.md).
 - `shared/` — the shared kernel: SSH transport + `CommandGuard`, generic CLI
   tools, router-resource coordinators, `Module` protocol, `BackgroundJob`.
@@ -35,7 +35,7 @@ backend/
 ├── app.py                          # entry point: app = bootstrap.create_app()
 ├── bootstrap.py                    # composition root + app factory (logging, blueprints, modules, auto-unlock)
 ├── consts.py                       # Shared constants (protocols, profile types, health states)
-├── service_registry.py             # Runtime singleton lifecycle (RouterAPI, ProtonAPI, VPNService, LanAccessService)
+├── service_registry.py             # Runtime singleton lifecycle (RouterAPI, ProtonAPI, VPNService, modules list)
 │
 ├── shared/                         # Shared kernel (see backend/shared/CLAUDE.md)
 │   ├── module.py                   # Module protocol + UnlockContext
@@ -48,6 +48,7 @@ backend/
 │
 ├── modules/                        # Bounded contexts (see backend/modules/CLAUDE.md)
 │   ├── vpn_bypass/                 # VPN bypass exceptions (FVPN_BYPASS chain, table 1008, presets)
+│   ├── lan_access/                 # LAN networks, zone forwardings, isolation, IPv6, device exceptions
 │   └── activity/                   # per-device DNS / connection / usage history (DuckDB)
 │       ├── module.py               # public API + wiring (ActivityModule)
 │       ├── domain/                 # pure parsers, attribution, ingest
@@ -60,7 +61,6 @@ backend/
 │   ├── auth.py                     # /api/status, /api/setup, /api/unlock, /api/lock
 │   ├── profiles.py                 # Profile CRUD, server selection, tunnel control, refresh, latency
 │   ├── devices.py                  # /api/devices — listing, labeling, assignment
-│   ├── lan_access.py               # /api/lan-access/* — network CRUD, rules, exceptions
 │   ├── settings.py                 # /api/settings/*, server prefs, adblock, credentials
 │   ├── stream.py                   # /api/stream — SSE live updates (10s tick)
 │   ├── logs.py                     # /api/logs — log file listing, reading, clearing
@@ -88,7 +88,6 @@ backend/
 │       ├── openvpn.py              # OpenVPN client CRUD
 │       ├── proton_wg.py            # Userspace WG TCP/TLS full lifecycle
 │       ├── adblock.py              # DNS blocking via addn-hosts injection into per-tunnel dnsmasq
-│       ├── lan_access.py           # Network CRUD, zone forwarding, device exceptions
 │
 ├── services/                       # Business logic orchestrators (no SSH, no Flask)
 │   ├── vpn_service.py              # Top-level facade: composes ProfileService + DeviceService + sync
@@ -97,7 +96,6 @@ backend/
 │   ├── backup_service.py           # Profile store backup/restore to router
 │   ├── adblock_service.py          # Blocklist download and merge
 │   ├── device_service.py           # Device discovery, assignment, labeling, caching
-│   ├── lan_access_service.py       # LAN network management + config.json persistence
 │
 ├── proton_vpn/                     # ProtonVPN API integration
 │   ├── api.py                      # Login, server list, WG/OVPN config generation
@@ -130,7 +128,6 @@ backend/
         ├── devices.py               # list, assign, label, refresh
         ├── settings.py              # get, update, location, vpn-status
         ├── adblock.py               # get, update, force-update, search
-        ├── lan_access.py            # networks, rules, isolation, IPv6, exceptions
         └── logs.py                  # list, read, clear
 ```
 
@@ -198,14 +195,13 @@ See [router-layer-internals.md](router-layer-internals.md) for the full design, 
 
 ### `routes/` — Flask Blueprints
 
-Eight blueprints, one per route domain. Each imports shared helpers from `routes/_helpers.py` (the `require_unlocked` decorator, service getters, location cache). No business logic — routes parse requests, delegate to services, and format responses.
+Legacy blueprints, one per route domain (migrated areas serve theirs from `modules/<name>/adapters/inbound/http.py`). Each imports shared helpers from `routes/_helpers.py` (the `require_unlocked` decorator, service getters, location cache). No business logic — routes parse requests, delegate to services, and format responses.
 
 | Blueprint | Routes | Purpose |
 |-----------|--------|---------|
 | `auth.py` | 4 | Status, setup, unlock (bootstraps all services), lock |
 | `profiles.py` | 17 | Profile CRUD, server selection, tunnel control, refresh, latency |
 | `devices.py` | 3 | Device listing, labeling, assignment |
-| `lan_access.py` | 9 | LAN network CRUD, zone forwarding, isolation, exceptions |
 | `settings.py` | 12 | App settings, server prefs, adblock, credentials |
 | `stream.py` | 1 | SSE live updates (10s tick: health, devices, smart protocol) |
 | `logs.py` | 3 | Log file listing, reading, clearing |
@@ -222,7 +218,6 @@ Orchestrators that combine router operations, Proton API calls, and local persis
 | `backup_service.py` | Profile store backup/restore to router. Silent disaster recovery on unlock. |
 | `adblock_service.py` | Blocklist download, merge, and deduplication. |
 | `device_service.py` | Device discovery (`build_devices_live`), assignment (`assign_device`), labeling, TTL-based caching. Branches by protocol: kernel WG/OVPN → router, proton-wg → ipset, non-VPN → local store. |
-| `lan_access_service.py` | LAN network CRUD, zone forwarding rules, AP isolation, device exceptions. Persists to `config.json`. Orthogonal to VPN routing. |
 
 ### `proton_vpn/` — ProtonVPN Integration
 
@@ -337,7 +332,7 @@ tests/
 ├── test_auto_optimizer.py          # Auto optimizer tests
 ├── test_ipset_ops.py               # IpsetOps tests
 ├── test_noint_sync.py              # NoInternet sync tests
-├── test_lan_access.py              # LAN access service tests
+├── test_lan_access/                # lan_access module: service, router adapter, http, module
 ├── test_protocol_limits.py         # Protocol limits tests
 ├── test_latency_probe.py           # Latency probe tests
 ├── test_proton_api.py              # ProtonVPN API tests
@@ -361,15 +356,13 @@ tests/
 │   ├── test_openvpn.py
 │   ├── test_devices.py
 │   ├── test_proton_wg.py
-│   ├── test_adblock.py
-│   └── test_lan_access.py
+│   └── test_adblock.py
 └── test_routes/                    # Flask route endpoint tests
     ├── conftest.py                 # Flask test client + mock registry
     ├── test_auth.py
     ├── test_profiles.py
     ├── test_devices.py
     ├── test_settings.py
-    ├── test_lan_access.py
     └── test_logs.py
 ```
 

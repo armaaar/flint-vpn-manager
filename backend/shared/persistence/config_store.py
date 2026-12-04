@@ -83,3 +83,34 @@ class ConfigStore:
     def replace(self, cfg: dict) -> None:
         with self._lock:
             atomic_write_json(self._path, cfg)
+
+
+class ConfigSection:
+    """One top-level section (a dict) of a ConfigStore — the storage port
+    modules use for their slice of config.json.
+
+    ``store_factory()`` returns the ConfigStore, resolved per call so tests
+    can repoint the config file.
+    """
+
+    def __init__(self, store_factory: Callable[[], ConfigStore], section: str):
+        self._store = store_factory
+        self._section = section
+
+    def read(self) -> dict:
+        return self._store().get().get(self._section, {}) or {}
+
+    def mutate(self, fn: Callable[[dict], object]) -> dict:
+        """Let *fn* edit the section in place; written atomically. Returns
+        the saved section. If *fn* raises, nothing is written."""
+        out: dict = {}
+
+        def edit(cfg):
+            section = cfg.get(self._section)
+            if not isinstance(section, dict):
+                section = cfg[self._section] = {}
+            fn(section)
+            out["s"] = section
+
+        self._store().mutate(edit)
+        return out["s"]

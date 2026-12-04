@@ -3,7 +3,8 @@
 Two-layer architecture:
   - **Tool layer** (router_tools/): Uci, Ipset, Iptables, Iproute, ServiceCtl
   - **Feature layer**: RouterPolicy, RouterTunnel, RouterFirewall, RouterDevices,
-    RouterWireguard, RouterOpenvpn, RouterProtonWG, RouterAdblock, RouterLanAccess
+    RouterWireguard, RouterOpenvpn, RouterProtonWG, RouterAdblock
+    (LAN access: modules/lan_access, still exposed as ``lan_access``)
 
 The SSH transport is inherited from ``shared.router.ssh.RouterSsh``; this
 class lazy-loads both layers and exposes backward-compatible delegate methods.
@@ -151,11 +152,8 @@ class RouterAPI(RouterSsh):
     @property
     def lan_access(self):
         if not hasattr(self, "_lan_access_facade"):
-            from router.facades.lan_access import RouterLanAccess
-            self._lan_access_facade = RouterLanAccess(
-                self.uci, self.iptables, self.service_ctl, self,
-                ip6tables=self.ip6tables,
-            )
+            from modules.lan_access.module import build_router_adapter
+            self._lan_access_facade = build_router_adapter(self)
         return self._lan_access_facade
 
     @property

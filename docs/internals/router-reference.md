@@ -102,7 +102,7 @@ See [proton-wg-internals.md](proton-wg-internals.md) for process targeting, mang
 
 **Critical**: fw3 silently ignores zones with names longer than 11 characters. No error, no warning — just no firewall rules, no NAT, no internet for that zone.
 
-Flint VPN Manager zone name format: `fvpn_` (5 chars) + `zone_id` → `zone_id` max 6 chars. `lan_access_service.py` truncates zone_id to 6 chars and handles collisions.
+Flint VPN Manager zone name format: `fvpn_` (5 chars) + `zone_id` → `zone_id` max 6 chars. `modules/lan_access/domain/networks.py::new_zone_id` truncates zone_id to 6 chars and handles collisions.
 
 ## VPN Routing Across Bridges
 

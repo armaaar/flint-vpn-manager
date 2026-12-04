@@ -19,14 +19,12 @@ def _create_test_app():
     from routes.auth import auth_bp
     from routes.profiles import profiles_bp
     from routes.devices import devices_bp
-    from routes.lan_access import lan_bp
     from routes.settings import settings_bp
     from routes.logs import logs_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(profiles_bp)
     app.register_blueprint(devices_bp)
-    app.register_blueprint(lan_bp)
     app.register_blueprint(settings_bp)
     app.register_blueprint(logs_bp)
 
@@ -44,7 +42,6 @@ def mock_registry():
     reg.get_service.return_value = reg.service
     reg.get_proton.return_value = reg.proton
     reg.get_router.return_value = reg.router
-    reg.get_lan_service.return_value = MagicMock()
     reg.modules = []
     return reg
 
@@ -56,8 +53,7 @@ def client(mock_registry):
 
     with patch("routes._helpers._registry", mock_registry), \
          patch("routes.auth._registry", mock_registry), \
-         patch("routes.settings._registry", mock_registry), \
-         patch("routes.lan_access._registry", mock_registry):
+         patch("routes.settings._registry", mock_registry):
         with app.test_client() as c:
             yield c
 
@@ -70,7 +66,6 @@ def locked_client(mock_registry):
 
     with patch("routes._helpers._registry", mock_registry), \
          patch("routes.auth._registry", mock_registry), \
-         patch("routes.settings._registry", mock_registry), \
-         patch("routes.lan_access._registry", mock_registry):
+         patch("routes.settings._registry", mock_registry):
         with app.test_client() as c:
             yield c
