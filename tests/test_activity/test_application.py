@@ -176,3 +176,31 @@ class TestEnrichAndCapture:
         assert src.uninstalled and not src.chunks
         st = cap.status()
         assert st["last_result"]["chunks"] == 2 and st["store"]["chunks"] == 2
+
+
+def test_repair_skips_while_enable_runs():
+    import threading
+    from modules.activity.application.capture import CaptureControl
+    from tests.test_activity.fakes import FakeSource
+
+    started, release = threading.Event(), threading.Event()
+
+    class SlowSource(FakeSource):
+        repairs = 0
+
+        def install(self):
+            started.set()
+            release.wait(5)
+
+        def repair(self):
+            SlowSource.repairs += 1
+            return ["x"]
+
+    cap = CaptureControl(SlowSource(), None, None)
+    t = threading.Thread(target=cap.enable)
+    t.start()
+    started.wait(5)
+    assert cap.repair() == []
+    release.set()
+    t.join()
+    assert cap.repair() == ["x"] and SlowSource.repairs == 1

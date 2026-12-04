@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Optional
 
 from modules.activity.application.collect import CollectActivity
@@ -13,19 +14,29 @@ class CaptureControl:
         self._source = source
         self._repo = repo
         self._collector = collector
+        # enable / disable / repair each restart dnsmasq; never interleave them
+        # (a repair mid-enable sees half-applied config and re-applies it)
+        self._lock = threading.Lock()
 
     def enable(self) -> None:
-        self._source.install()
+        with self._lock:
+            self._source.install()
 
     def disable(self) -> None:
-        # pull what's buffered first, so switching off loses nothing
-        try:
-            self._collector.run()
-        finally:
-            self._source.uninstall()
+        with self._lock:
+            # pull what's buffered first, so switching off loses nothing
+            try:
+                self._collector.run()
+            finally:
+                self._source.uninstall()
 
     def repair(self) -> list[str]:
-        return self._source.repair()
+        if not self._lock.acquire(blocking=False):
+            return []  # enable/disable in progress — next repair run checks again
+        try:
+            return self._source.repair()
+        finally:
+            self._lock.release()
 
     def status(self) -> dict:
         s = self._source.status()
