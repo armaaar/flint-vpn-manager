@@ -72,3 +72,28 @@ def split_vpn_slot(reply_dst: Optional[str]) -> Optional[int]:
     if addr.version == 4 and addr in ipaddress.ip_network("10.250.0.0/16"):
         return int(str(addr).split(".")[2])
     return None
+
+
+_TUNNEL_PREFIXES = ("wgclient", "ovpnclient", "protonwg", "tun", "wg")
+
+
+def egress_of_flow(reply_dst: Optional[str], iface_of: dict[str, str],
+                   group_egress: Optional[str]) -> Optional[str]:
+    """Where a flow really left the router.
+
+    NAT rewrites the reply destination to the outgoing interface's address, so
+    the reply tuple names the real exit — a VPN group whose tunnel is down
+    shows up as ``wan`` here. All Proton WireGuard tunnels share 10.2.0.2, so a
+    tunnel hit keeps the group's own tunnel label when it has one.
+    """
+    slot = split_vpn_slot(reply_dst)
+    if slot is not None:
+        return f"split:{slot}"
+    iface = iface_of.get((reply_dst or "").lower())
+    if iface is None or iface.startswith("br-") or iface == "lo":
+        return group_egress            # not NATed (or unknown): trust the group
+    if iface.startswith(_TUNNEL_PREFIXES):
+        if group_egress and group_egress.startswith("vpn:"):
+            return group_egress
+        return f"vpn:{iface}"
+    return "wan"

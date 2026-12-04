@@ -29,6 +29,7 @@ export interface Labels {
   devices: Record<string, string>;
   groups: Record<string, { name: string; type: string; color: string | null; icon: string | null }>;
   networks: Record<string, string>;
+  egress?: Record<string, string>;   // vpn:<tunnel> → group name
 }
 
 export interface Summary {

@@ -16,8 +16,8 @@ from typing import Callable, Optional
 from modules.activity.domain.attribution import (
     ANSWER_TTL,
     AnswerIndex,
+    egress_of_flow,
     is_internet_destination,
-    split_vpn_slot,
 )
 from modules.activity.domain.chunk import Chunk
 from modules.activity.domain.conntrack_log import parse_conntrack_line
@@ -29,7 +29,7 @@ from modules.activity.domain.model import (
     DnsQuery,
     PresenceSample,
 )
-from modules.activity.domain.snapshot import ip_to_mac_map, parse_gl_clients, parse_leases
+from modules.activity.domain.snapshot import ip_to_mac_map, parse_addrs, parse_gl_clients, parse_leases
 
 # An open connection whose DESTROY never came (lost event, router reboot)
 # is dropped after this long.
@@ -76,6 +76,7 @@ def ingest_chunk(chunk: Chunk, ctx: IngestContext) -> IngestBatch:
     clients = parse_gl_clients(chunk.clients, h.router_time)
     ip_mac = ip_to_mac_map(chunk.neigh, chunk.leases, clients)
     _, lease_names = parse_leases(chunk.leases)
+    iface_of = parse_addrs(chunk.addr)
 
     def device_of(ip: str) -> Optional[str]:
         return ip_mac.get(ip.lower())
@@ -117,7 +118,7 @@ def ingest_chunk(chunk: Chunk, ctx: IngestContext) -> IngestBatch:
             continue
         key = (h.boot, ev.id)
         if ev.kind is ConnEventKind.NEW:
-            conn = _open_connection(ev, h.boot, device_of, ctx)
+            conn = _open_connection(ev, h.boot, device_of, ctx, iface_of)
             if conn is not None:
                 ctx.pending[key] = conn
                 batch.pending_upserts.append(conn)
@@ -126,7 +127,7 @@ def ingest_chunk(chunk: Chunk, ctx: IngestContext) -> IngestBatch:
         if conn is not None:
             batch.pending_deletes.append(key)
         else:
-            conn = _open_connection(ev, h.boot, device_of, ctx, started=False)
+            conn = _open_connection(ev, h.boot, device_of, ctx, iface_of, started=False)
             if conn is None:
                 continue
         conn.ts_end = ev.ts
@@ -144,7 +145,8 @@ def ingest_chunk(chunk: Chunk, ctx: IngestContext) -> IngestBatch:
     return batch
 
 
-def _open_connection(ev, boot, device_of, ctx: IngestContext, started: bool = True) -> Optional[Connection]:
+def _open_connection(ev, boot, device_of, ctx: IngestContext, iface_of: dict[str, str],
+                     started: bool = True) -> Optional[Connection]:
     if not is_internet_destination(ev.dst):
         return None
     mac = device_of(ev.src)
@@ -153,8 +155,7 @@ def _open_connection(ev, boot, device_of, ctx: IngestContext, started: bool = Tr
         return None  # not from a LAN client (router-originated, tunnel-internal)
     domain = ctx.answers.lookup(mac, ev.dst, ev.ts)
     group = ctx.group_at(mac, ev.ts) if mac else None
-    slot = split_vpn_slot(ev.reply_dst)
-    egress = f"split:{slot}" if slot is not None else ctx.egress_of(group)
+    egress = egress_of_flow(ev.reply_dst, iface_of, ctx.egress_of(group))
     return Connection(
         conn_id=ev.id, boot=boot,
         ts_start=ev.ts if started else None, ts_end=None,

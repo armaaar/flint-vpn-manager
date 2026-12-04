@@ -179,3 +179,33 @@ class TestIngest:
         [p] = batch.presence
         assert p.mac == LAPTOP_MAC and p.online and p.total_rx == 1000 and p.group_id == "g-vpn"
         assert batch.names == {LAPTOP_MAC: "Example-PC", PHONE_MAC: "phone-host"}
+
+
+class TestEgress:
+    def test_parse_addrs(self):
+        from modules.activity.domain.snapshot import parse_addrs
+        from tests.test_activity.fixtures import ADDR_LINES
+        m = parse_addrs(ADDR_LINES)
+        assert m["203.0.113.2"] == "eth1" and m["192.168.8.1"] == "br-lan"
+        assert m["2001:db8::1"] == "br-lan" and m["10.2.0.2"] in ("wgclient1", "protonwg0")
+
+    def test_egress_of_flow(self):
+        from modules.activity.domain.attribution import egress_of_flow
+        ifaces = {"203.0.113.2": "eth1", "10.2.0.2": "wgclient1", "192.168.8.1": "br-lan"}
+        assert egress_of_flow("10.250.2.2", ifaces, "vpn:g") == "split:2"
+        assert egress_of_flow("10.2.0.2", ifaces, "vpn:wgclient3") == "vpn:wgclient3"
+        assert egress_of_flow("10.2.0.2", ifaces, "wan") == "vpn:wgclient1"
+        assert egress_of_flow("203.0.113.2", ifaces, "vpn:wgclient1") == "wan"   # tunnel down: leak
+        assert egress_of_flow("192.168.8.10", ifaces, "vpn:x") == "vpn:x"        # not NATed
+        assert egress_of_flow("192.168.8.1", ifaces, "wan") == "wan"
+
+    def test_vpn_group_leaking_to_wan_is_reported_as_wan(self, internet):
+        from modules.activity.domain.chunk import parse_chunk
+        from modules.activity.domain.ingest import ingest_chunk
+        from tests.test_activity.fixtures import ADDR_LINES, CONN_LINES, make_chunk
+        ctx = _ctx()
+        batch = ingest_chunk(parse_chunk(make_chunk(conn=CONN_LINES, addr=ADDR_LINES)), ctx)
+        done = {c.conn_id: c for c in batch.connections}
+        # laptop is in the VPN group, but its flow was NATed to the WAN address
+        assert done[111].egress == "wan"
+        assert done[333].egress == "split:1"

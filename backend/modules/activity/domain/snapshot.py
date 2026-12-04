@@ -94,3 +94,18 @@ def ip_to_mac_map(neigh: list[str], leases: list[str], clients: list[PresenceSam
     out.update(lease_ips)
     out.update(parse_neigh(neigh))
     return out
+
+
+def parse_addrs(lines: list[str]) -> dict[str, str]:
+    """``ip -o addr show`` → {address: interface}.
+
+    ``5: wgclient1    inet 10.2.0.2/32 scope global wgclient1\ ...``
+    """
+    out: dict[str, str] = {}
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 4 or parts[2] not in ("inet", "inet6"):
+            continue
+        ifname = parts[1].split("@")[0]
+        out[parts[3].split("/")[0].lower()] = ifname
+    return out

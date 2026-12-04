@@ -42,6 +42,8 @@ while :; do
         cat /tmp/dhcp.leases 2>/dev/null
         echo "#section clients"
         ubus call gl-clients list 2>/dev/null
+        echo "#section addr"
+        ip -o addr show 2>/dev/null
         for f in $DNSLOGS; do
             [ -f "$f" ] || continue
             n=${f#/tmp/fvpn_dnslog_}

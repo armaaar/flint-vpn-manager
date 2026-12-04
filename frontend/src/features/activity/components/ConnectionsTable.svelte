@@ -64,7 +64,7 @@
             {#if r.country}<span class="geo" title={[r.city, r.org].filter(Boolean).join(' · ')}>{flag(r.country)} {r.country}</span>{/if}
           </td>
           <td class="mono">{r.proto}{r.dst_port ? `/${r.dst_port}` : ''}</td>
-          <td class="nowrap">{egressLabel(r.egress)}</td>
+          <td class="nowrap">{egressLabel(r.egress, labels)}</td>
           <td class="num mono">{formatBytes(r.bytes_down)}</td>
           <td class="num mono">{formatBytes(r.bytes_up)}</td>
           <td class="mono nowrap">{duration(r.ts_start, r.ts_end)}</td>

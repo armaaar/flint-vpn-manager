@@ -19,12 +19,15 @@ class ActivityQueries:
         names = dict(self._repo.known_device_names())
         try:
             names.update(self._directory.names())
+            group_list = self._directory.groups()
             groups = {g.id: {"name": g.name, "type": g.type, "color": g.color, "icon": g.icon}
-                      for g in self._directory.groups()}
+                      for g in group_list}
+            # a VPN egress is labelled with the group whose tunnel it is
+            egress = {g.egress: g.name for g in group_list if g.egress and g.egress.startswith("vpn:")}
             networks = {n.zone: n.name for n in self._directory.networks()}
         except Exception:
-            groups, networks = {}, {}
-        return {"devices": names, "groups": groups, "networks": networks}
+            groups, networks, egress = {}, {}, {}
+        return {"devices": names, "groups": groups, "networks": networks, "egress": egress}
 
     def summary(self, scope: Scope, tr: TimeRange, top: int = 15) -> dict:
         data = self._repo.summary(scope, tr, tr.bucket_seconds(), max(1, min(top, 100)))

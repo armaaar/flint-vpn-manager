@@ -18,8 +18,10 @@ export function networkName(zone: string | null | undefined, labels: Labels | nu
   return labels?.networks?.[zone] || zone;
 }
 
-export function egressLabel(egress: string | null | undefined): string {
+export function egressLabel(egress: string | null | undefined, labels: Labels | null = null): string {
   if (!egress) return 'Unknown';
+  const group = labels?.egress?.[egress];
+  if (group) return `VPN · ${group}`;
   if (egress === 'wan') return 'Direct (WAN)';
   if (egress === 'blocked') return 'Blocked';
   if (egress.startsWith('split:')) return `Split VPN ${egress.slice(6)}`;

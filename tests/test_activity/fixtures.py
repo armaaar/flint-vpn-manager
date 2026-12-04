@@ -9,7 +9,7 @@ SITE2_IP = "203.0.113.9"
 
 
 def make_chunk(seq=1, boot="b00t", time=1796387400, tz="+0100", drops=0,
-               dns=None, conn=None, complete=True, clients=None):
+               dns=None, conn=None, complete=True, clients=None, addr=None):
     dns = dns if dns is not None else {}
     lines = [
         "#FVPN-ACTIVITY 1",
@@ -25,6 +25,9 @@ def make_chunk(seq=1, boot="b00t", time=1796387400, tz="+0100", drops=0,
             '{"clients": {"AA:BB:CC:DD:EE:01": {"mac": "AA:BB:CC:DD:EE:01", "ip": "192.168.8.10",'
             ' "online": true, "iface": "5G", "total_rx": "1000", "total_tx": "200", "name": "Example-PC"}}}'),
     ]
+    if addr is not None:
+        lines.append("#section addr")
+        lines.extend(addr)
     for inst, ls in dns.items():
         lines.append(f"#section dns {inst}")
         lines.extend(ls)
@@ -63,4 +66,13 @@ CONN_LINES = [
     # still open at chunk end
     f"[1796387427.000000]\t    [NEW] tcp      6 120 SYN_SENT src={LAPTOP_IP} dst={SITE2_IP} sport=50001 dport=443 [UNREPLIED] src={SITE2_IP} dst=203.0.113.2 sport=443 dport=50001 id=444",
     "garbage line",
+]
+
+ADDR_LINES = [
+    "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever preferred_lft forever",
+    "9: br-lan    inet 192.168.8.1/24 brd 192.168.8.255 scope global br-lan\\       valid_lft forever",
+    "4: eth1    inet 203.0.113.2/24 brd 203.0.113.255 scope global eth1\\       valid_lft forever",
+    "20: wgclient1    inet 10.2.0.2/32 scope global wgclient1\\       valid_lft forever",
+    "21: protonwg0    inet 10.2.0.2/32 scope global protonwg0\\       valid_lft forever",
+    "9: br-lan    inet6 2001:db8::1/64 scope global\\       valid_lft forever",
 ]

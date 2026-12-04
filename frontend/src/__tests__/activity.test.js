@@ -51,6 +51,7 @@ describe('activity format', () => {
     expect(egressLabel('split:1')).toBe('Split VPN 1');
     expect(egressLabel('vpn:wgclient1')).toBe('VPN · wgclient1');
     expect(outcomeLabel('nxdomain')).toBe('No such domain');
+    expect(egressLabel('vpn:wgclient1', { ...labels, egress: { 'vpn:wgclient1': 'Streaming' } })).toBe('VPN · Streaming');
   });
 
   it('formats numbers and durations', () => {

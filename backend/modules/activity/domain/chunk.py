@@ -5,6 +5,7 @@
     #section neigh            ← `ip neigh show`
     #section leases           ← /tmp/dhcp.leases
     #section clients          ← `ubus call gl-clients list` (JSON)
+    #section addr             ← `ip -o addr show` (address → interface, for egress)
     #section dns <instance>   ← copytruncated dnsmasq query log
     #section conn             ← copytruncated `conntrack -E` output
     #end
@@ -40,6 +41,7 @@ class Chunk:
     neigh: list[str] = field(default_factory=list)
     leases: list[str] = field(default_factory=list)
     clients: str = ""
+    addr: list[str] = field(default_factory=list)
     dns: dict[str, list[str]] = field(default_factory=dict)
     conn: list[str] = field(default_factory=list)
 
@@ -80,6 +82,8 @@ def parse_chunk(text: str) -> Chunk:
                 target = chunk.leases
             elif name == "clients":
                 target = clients
+            elif name == "addr":
+                target = chunk.addr
             elif name == "dns" and len(parts) > 2:
                 target = chunk.dns.setdefault(parts[2], [])
             elif name == "conn":

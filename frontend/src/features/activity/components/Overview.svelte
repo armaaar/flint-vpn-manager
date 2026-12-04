@@ -21,7 +21,7 @@
 
   const outcomes = $derived(OUTCOME_ORDER.filter(o => data.outcomes[o])
     .map(o => ({ key: o, label: outcomeLabel(o), value: data.outcomes[o] })));
-  const egress = $derived(data.egress.map(e => ({ key: String(e.egress), label: egressLabel(e.egress as string), value: Number(e.bytes || 0) })));
+  const egress = $derived(data.egress.map(e => ({ key: String(e.egress), label: egressLabel(e.egress as string, data.labels), value: Number(e.bytes || 0) })));
   const categories = $derived(data.categories.filter(c => c.category && c.category !== 'unknown')
     .map(c => ({ key: String(c.category), label: String(c.category), value: Number(c.queries || 0) })));
 

@@ -249,3 +249,14 @@ class TestHttp:
     def test_parse_range_custom(self):
         tr = parse_range({"start": "2026-12-01T00:00:00Z", "end": "2026-12-02T00:00:00+01:00"})
         assert tr.seconds == 23 * 3600
+
+
+def test_changed_spool_script_restarts_running_service():
+    import hashlib
+    init_hash = hashlib.sha256(_script("fvpn-activity.init").encode()).hexdigest()
+    ssh = RecordingSsh({"sha256sum /etc/init.d/fvpn-activity": init_hash,
+                        "ubus call service list": json.dumps({"fvpn-activity": {"instances": {
+                            "spool": {"running": True}, "conntrack": {"running": True}}}})})
+    src, _ = _source(ssh, logging_on=True)
+    assert "spool script" in src.repair()
+    assert any("/etc/init.d/fvpn-activity restart" in c for c in ssh.cmds)

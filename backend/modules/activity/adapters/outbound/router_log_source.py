@@ -25,7 +25,7 @@ from typing import Optional
 from modules.activity.application.ports import SpoolStatus
 from modules.activity.domain.model import ChunkId
 from shared.router.coordination.dnsmasq import QUERY_LOG_FLAG, QUERY_LOG_GLOB, DnsmasqInstances
-from shared.router.tools import Files, Procd
+from shared.router.tools import Files, Procd, ServiceCtl
 
 SERVICE = "fvpn-activity"
 SCRIPT_DIR = "/etc/fvpn/activity"
@@ -48,6 +48,7 @@ class RouterActivityLogSource:
         self._dnsmasq = dnsmasq
         self._files = files or Files(ssh)
         self._procd = procd or Procd(ssh)
+        self._svc = ServiceCtl(ssh)
 
     # ── lifecycle ────────────────────────────────────────────────────────
 
@@ -56,8 +57,7 @@ class RouterActivityLogSource:
 
         Spool first: once dnsmasq logs, something must be draining the logs.
         """
-        self._files.deploy(SCRIPT_PATH, _script("activity_spool.sh"), mode="755")
-        self._procd.install(SERVICE, _script("fvpn-activity.init"))
+        self._deploy_service()
         if not self._dnsmasq.query_logging_enabled():
             self._dnsmasq.set_query_logging(True)
 
@@ -73,16 +73,29 @@ class RouterActivityLogSource:
         wgclientN section; the service may have been removed by a reset)."""
         if not self._dnsmasq.query_logging_enabled():
             return []
-        fixed = []
-        if self._files.deploy(SCRIPT_PATH, _script("activity_spool.sh"), mode="755"):
-            fixed.append("spool script")
-        if self._procd.install(SERVICE, _script("fvpn-activity.init")):
-            fixed.append("service")
+        fixed = self._deploy_service()
         bad = [n for n, ok in self._dnsmasq.query_logging_health().items() if not ok]
         if bad:
             self._dnsmasq.set_query_logging(True)
             fixed.append("dnsmasq logging: " + ", ".join(sorted(bad)))
         return fixed
+
+    def _deploy_service(self) -> list[str]:
+        """Deploy script + init script; returns what changed.
+
+        The spool script is replaced atomically (new inode), so a running loop
+        keeps executing the old file — restart the service when it changed.
+        """
+        changed = []
+        script = self._files.deploy(SCRIPT_PATH, _script("activity_spool.sh"), mode="755")
+        init = self._procd.install(SERVICE, _script("fvpn-activity.init"))  # restarts if init changed
+        if script:
+            changed.append("spool script")
+            if not init:
+                self._svc.restart(SERVICE)
+        if init:
+            changed.append("service")
+        return changed
 
     # ── status ───────────────────────────────────────────────────────────
 
