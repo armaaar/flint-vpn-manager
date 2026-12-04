@@ -245,7 +245,19 @@ class TestMulti:
 # ── Batch ───────────────────────────────────────────────────────────────────
 
 
+def test_each_batch_gets_its_own_tmp_file():
+    from shared.router.tools.uci import _batch_tmp
+    a, b = _batch_tmp(), _batch_tmp()
+    assert a != b
+    assert a.startswith("/tmp/fvpn_uci_batch.") and a.endswith(".txt")
+
+
 class TestBatch:
+    @pytest.fixture(autouse=True)
+    def _fixed_tmp(self, monkeypatch):
+        import shared.router.tools.uci as uci_mod
+        monkeypatch.setattr(uci_mod, "_batch_tmp", lambda: "/tmp/fvpn_uci_batch.txt")
+
     def test_writes_file_and_executes(self, uci, ssh):
         uci.batch("set firewall.zone=zone\nset firewall.zone.name='lan'", "firewall")
         ssh.write_file.assert_called_once_with(
