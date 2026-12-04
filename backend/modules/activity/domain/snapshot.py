@@ -33,6 +33,40 @@ def parse_neigh(lines: list[str]) -> dict[str, str]:
     return out
 
 
+# Neighbour states that mean "answered recently". STALE only means nobody
+# asked lately (idle phones sit there for hours) — not proof of absence.
+_ONLINE_STATES = frozenset({"REACHABLE", "DELAY", "PROBE", "PERMANENT"})
+
+
+def parse_neigh_presence(lines: list[str]) -> dict[str, tuple[Optional[str], str, bool]]:
+    """``ip neigh show`` → {mac: (ip, bridge, online)}, LAN bridges only.
+
+    A MAC with several addresses (IPv4 + IPv6 privacy) is online if any entry
+    is; the IPv4 address is preferred as its ``ip``.
+    """
+    out: dict[str, tuple[Optional[str], str, bool]] = {}
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 5 or "lladdr" not in parts:
+            continue
+        try:
+            dev = parts[parts.index("dev") + 1]
+            mac = normalize_mac(parts[parts.index("lladdr") + 1])
+        except (ValueError, IndexError):
+            continue
+        if not dev.startswith("br-"):
+            continue
+        ip = parts[0].lower()
+        online = parts[-1] in _ONLINE_STATES
+        prev = out.get(mac)
+        if prev is None:
+            out[mac] = (ip, dev, online)
+            continue
+        keep_ip = prev[0] if prev[0] and ":" not in prev[0] else ip
+        out[mac] = (keep_ip, prev[1], prev[2] or online)
+    return out
+
+
 def parse_leases(lines: list[str]) -> tuple[dict[str, str], dict[str, str]]:
     """/tmp/dhcp.leases → ({ip: mac}, {mac: hostname})."""
     ip_mac: dict[str, str] = {}
@@ -97,7 +131,7 @@ def ip_to_mac_map(neigh: list[str], leases: list[str], clients: list[PresenceSam
 
 
 def parse_addrs(lines: list[str]) -> dict[str, str]:
-    """``ip -o addr show`` → {address: interface}.
+    r"""``ip -o addr show`` → {address: interface}.
 
     ``5: wgclient1    inet 10.2.0.2/32 scope global wgclient1\ ...``
     """

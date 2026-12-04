@@ -4,7 +4,7 @@
   import TimeSeries from './TimeSeries.svelte';
   import BarList from './BarList.svelte';
   import ShareBar from './ShareBar.svelte';
-  import { compact, deviceName, egressLabel, flag, groupName, networkName, outcomeLabel, OUTCOME_ORDER } from '../format';
+  import { compact, deviceName, egressLabel, flag, groupName, networkName, outcomeLabel, OUTCOME_ORDER, usageSub } from '../format';
   import { formatBytes } from '../../../lib/utils/format';
 
   interface Props {
@@ -131,8 +131,8 @@
     </section>
   {/if}
   <section class="card">
-    <h4 title="Counted by the router per device — includes hardware-offloaded traffic that connections undercount">Usage · router counters</h4>
-    <BarList items={data.usage.filter(u => u.download + u.upload > 0).map(u => ({ key: u.mac, label: deviceName(u.mac, data.labels), value: u.download + u.upload, sub: `↓ ${formatBytes(u.download)} ↑ ${formatBytes(u.upload)}` }))}
+    <h4 title="Router counters where the router keeps them (main LAN, includes hardware-offloaded traffic); otherwise summed connection bytes (marked “flows”), which undercount offloaded traffic">Usage</h4>
+    <BarList items={data.usage.filter(u => u.download + u.upload > 0).map(u => ({ key: u.mac, label: deviceName(u.mac, data.labels), value: u.download + u.upload, sub: usageSub(u) }))}
              format={formatBytes} onselect={kind !== 'device' ? (mac) => onscope('device', mac) : undefined} empty="Needs a few minutes of capture" />
   </section>
 </div>

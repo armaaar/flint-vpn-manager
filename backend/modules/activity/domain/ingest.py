@@ -29,7 +29,13 @@ from modules.activity.domain.model import (
     DnsQuery,
     PresenceSample,
 )
-from modules.activity.domain.snapshot import ip_to_mac_map, parse_addrs, parse_gl_clients, parse_leases
+from modules.activity.domain.snapshot import (
+    ip_to_mac_map,
+    parse_addrs,
+    parse_gl_clients,
+    parse_leases,
+    parse_neigh_presence,
+)
 
 # An open connection whose DESTROY never came (lost event, router reboot)
 # is dropped after this long.
@@ -93,6 +99,10 @@ def ingest_chunk(chunk: Chunk, ctx: IngestContext) -> IngestBatch:
             batch.names[s.mac] = s.name
     for mac, name in lease_names.items():
         batch.names.setdefault(mac, name)
+    # gl-clients only tracks br-lan here; app networks come from the neighbour
+    # table (no counters — their usage is summed from connections at query time)
+    sampled = {s.mac for s in clients}
+    neigh_seen = {mac: v for mac, v in parse_neigh_presence(chunk.neigh).items() if mac not in sampled}
 
     # DNS — first, so this chunk's answers can explain this chunk's connections
     for instance, lines in chunk.dns.items():
@@ -142,6 +152,23 @@ def ingest_chunk(chunk: Chunk, ctx: IngestContext) -> IngestBatch:
             del ctx.pending[k]
             batch.pending_deletes.append(k)
     ctx.answers.evict_before(h.router_time - ANSWER_TTL)
+
+    # Presence for devices gl-clients doesn't track: a device that used the
+    # network in this chunk was online even if its neighbour entry went STALE.
+    active: dict[str, str] = {}
+    for mac, ip in [(r.mac, r.query.client_ip) for r in batch.dns] + \
+            [(c.mac, c.src_ip) for c in batch.connections + batch.pending_upserts]:
+        if mac:
+            active.setdefault(mac, ip)
+    for mac in sorted((set(neigh_seen) | set(active)) - sampled):
+        ip, dev, online = neigh_seen.get(mac, (active.get(mac), None, True))
+        batch.presence.append(PresenceSample(
+            ts=h.router_time, mac=mac, ip=ip, online=online or mac in active, iface=dev,
+            total_rx=None, total_tx=None,
+            group_id=ctx.group_at(mac, h.router_time),
+            zone=ctx.zone_of(ip) if ip else None,
+        ))
+
     return batch
 
 

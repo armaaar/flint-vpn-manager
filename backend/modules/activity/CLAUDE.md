@@ -27,7 +27,9 @@ Read `docs/internals/activity-internals.md` and
   connmark is 0 for normal flows (only DNS is saved) — egress comes from the
   device's group, refined to `split:<N>` when the reply goes to `10.250.N.x`.
 - HNAT offloads WAN-direct flows: their conntrack byte counts undercount.
-  Device totals come from gl-clients (`presence`), not from connections.
+  Device totals come from gl-clients counters (`presence`, `br-lan` only);
+  devices without counters fall back to connection bytes (`source`).
+  Presence for other bridges comes from the chunk's neighbour table.
 - dnsmasq lines have no year/zone: converted with the chunk header's router
   clock + tz. The Flint has no RTC — the clock is wrong right after boot.
 - DuckDB: one connection, a cursor per call, all writes under the repo lock,

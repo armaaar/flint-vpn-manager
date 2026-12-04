@@ -1,6 +1,7 @@
 /** Display helpers for activity data (pure — unit tested). */
 
-import type { Labels } from './types';
+import type { Labels, UsageRow } from './types';
+import { formatBytes } from '../../lib/utils/format';
 import { countryFlag } from '../../lib/utils/country';
 
 export function deviceName(mac: string | null | undefined, labels: Labels | null): string {
@@ -72,6 +73,23 @@ export function duration(startIso: string | null, endIso: string | null): string
   if (s < 60) return `${Math.round(s)}s`;
   if (s < 3600) return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+/** Minutes online (one presence sample per minute) → "45m", "3h 20m". */
+export function onlineTime(minutes: number): string {
+  if (!minutes) return '';
+  if (minutes < 60) return `${minutes}m`;
+  const m = minutes % 60;
+  return m ? `${Math.floor(minutes / 60)}h ${m}m` : `${minutes / 60}h`;
+}
+
+/** Sub-line of a usage row: directions, "flows" when not router-counted, online time. */
+export function usageSub(u: UsageRow): string {
+  const parts = [`↓ ${formatBytes(u.download)} ↑ ${formatBytes(u.upload)}`];
+  if (u.source === 'connections') parts.push('flows');
+  const on = onlineTime(u.online_minutes);
+  if (on) parts.push(`${on} online`);
+  return parts.join(' · ');
 }
 
 export const RANGES = [

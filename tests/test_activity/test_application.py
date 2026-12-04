@@ -140,6 +140,16 @@ class TestQueries:
         [u] = s["usage"]
         assert (u["upload"], u["download"], u["online_minutes"]) == (600, 4000, 2)
 
+    def test_usage_falls_back_to_connections(self, q):
+        """The phone has no gl-clients counters: its usage is its connection bytes."""
+        s = q.summary(Scope.parse("all"), RANGE)
+        by_mac = {u["mac"]: u for u in s["usage"]}
+        phone = by_mac[PHONE_MAC]
+        assert phone["source"] == "connections" and phone["online_minutes"] >= 1
+        conns = q.connections(Scope.parse("device", PHONE_MAC), RANGE)["items"]
+        assert phone["download"] == sum(c["bytes_down"] for c in conns) > 0
+        assert by_mac[LAPTOP_MAC]["source"] == "router"
+
     def test_dns_list_filters(self, q):
         page = q.dns(Scope.parse("all"), RANGE, outcome="blocked")
         assert page["total"] == 1 and page["items"][0]["qname"] == "ads.example.net"

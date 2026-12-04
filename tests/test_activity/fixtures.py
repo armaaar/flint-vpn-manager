@@ -9,7 +9,8 @@ SITE2_IP = "203.0.113.9"
 
 
 def make_chunk(seq=1, boot="b00t", time=1796387400, tz="+0100", drops=0,
-               dns=None, conn=None, complete=True, clients=None, addr=None):
+               dns=None, conn=None, complete=True, clients=None, addr=None,
+               neigh_extra=()):
     dns = dns if dns is not None else {}
     lines = [
         "#FVPN-ACTIVITY 1",
@@ -18,6 +19,7 @@ def make_chunk(seq=1, boot="b00t", time=1796387400, tz="+0100", drops=0,
         f"{LAPTOP_IP} dev br-lan lladdr {LAPTOP_MAC} REACHABLE",
         f"2001:db8::10 dev br-lan lladdr {LAPTOP_MAC} STALE",
         "10.2.0.1 dev wgclient1  FAILED",
+        *neigh_extra,
         "#section leases",
         f"1796390000 {PHONE_MAC} {PHONE_IP} phone-host 01:{PHONE_MAC}",
         "#section clients",

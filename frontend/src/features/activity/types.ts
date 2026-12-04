@@ -23,7 +23,8 @@ export interface EntityRow {
 
 export interface CountRow { bytes?: number; connections?: number; queries?: number; [k: string]: unknown }
 
-export interface UsageRow { mac: string; download: number; upload: number; online_minutes: number; last_online: string | null }
+/** `source`: router = gl-clients counters (br-lan, includes offloaded traffic); connections = summed flow bytes. */
+export interface UsageRow { mac: string; download: number; upload: number; online_minutes: number; last_online: string | null; source: 'router' | 'connections' }
 
 export interface Labels {
   devices: Record<string, string>;

@@ -14,7 +14,7 @@ from modules.activity.domain.model import (
 )
 
 from tests.test_activity.fixtures import (
-    CONN_LINES, DNS_LINES, LAPTOP_IP, LAPTOP_MAC, PHONE_MAC, SITE2_IP, SITE_IP, make_chunk,
+    CONN_LINES, DNS_LINES, LAPTOP_IP, LAPTOP_MAC, PHONE_IP, PHONE_MAC, SITE2_IP, SITE_IP, make_chunk,
 )
 
 REF = datetime(2026, 12, 4, 12, 31, 0)
@@ -179,6 +179,35 @@ class TestIngest:
         [p] = batch.presence
         assert p.mac == LAPTOP_MAC and p.online and p.total_rx == 1000 and p.group_id == "g-vpn"
         assert batch.names == {LAPTOP_MAC: "Example-PC", PHONE_MAC: "phone-host"}
+
+    def test_parse_neigh_presence(self):
+        from modules.activity.domain.snapshot import parse_neigh_presence
+        m = parse_neigh_presence([
+            "2001:db8::5 dev br-fvpn_iot lladdr aa:bb:cc:dd:ee:05 STALE",
+            "10.0.5.5 dev br-fvpn_iot lladdr AA:BB:CC:DD:EE:05 REACHABLE",
+            "10.0.5.6 dev br-fvpn_iot lladdr aa:bb:cc:dd:ee:06 STALE",
+            "10.0.5.7 dev br-fvpn_iot  FAILED",
+            "10.2.0.1 dev wgclient1 lladdr aa:bb:cc:dd:ee:09 REACHABLE",
+        ])
+        assert m == {"aa:bb:cc:dd:ee:05": ("10.0.5.5", "br-fvpn_iot", True),
+                     "aa:bb:cc:dd:ee:06": ("10.0.5.6", "br-fvpn_iot", False)}
+
+    def test_presence_beyond_gl_clients(self):
+        """Devices off br-lan come from the neighbour table; any device that
+        used the network in the chunk is online."""
+        chunk = make_chunk(dns={"main": DNS_LINES}, neigh_extra=[
+            "10.0.5.5 dev br-fvpn_iot lladdr aa:bb:cc:dd:ee:05 REACHABLE",
+            "10.0.5.6 dev br-fvpn_iot lladdr aa:bb:cc:dd:ee:06 STALE",
+        ])
+        batch = ingest_chunk(parse_chunk(chunk), _ctx())
+        by_mac = {p.mac: p for p in batch.presence}
+        assert set(by_mac) == {LAPTOP_MAC, PHONE_MAC, "aa:bb:cc:dd:ee:05", "aa:bb:cc:dd:ee:06"}
+        iot = by_mac["aa:bb:cc:dd:ee:05"]
+        assert iot.online and iot.iface == "br-fvpn_iot" and iot.total_rx is None
+        assert not by_mac["aa:bb:cc:dd:ee:06"].online
+        phone = by_mac[PHONE_MAC]  # in leases only, but queried DNS
+        assert phone.online and phone.ip == PHONE_IP and phone.zone == "lan"
+        assert by_mac[LAPTOP_MAC].total_rx == 1000  # gl-clients sample wins, no duplicate
 
 
 class TestEgress:

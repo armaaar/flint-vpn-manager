@@ -393,21 +393,39 @@ class DuckDbActivityRepository:
 
     @staticmethod
     def _usage(cur, sw: str, sp: list, tr: TimeRange) -> list[dict]:
-        """Per device: router-counted traffic (gl-clients counters) and online time."""
+        """Per device: traffic and online time.
+
+        Traffic comes from the router's gl-clients counters where it keeps them
+        (``br-lan`` only; includes HNAT-offloaded flows), otherwise from the
+        device's connection bytes (``source = "connections"``, undercounts HNAT).
+        """
         rows = cur.execute(
-            f"""WITH s AS (SELECT mac, ts, online, total_rx, total_tx,
+            f"""WITH s AS (SELECT mac, ts, online, total_rx,
                                   total_rx - lag(total_rx) OVER w AS drx,
                                   total_tx - lag(total_tx) OVER w AS dtx
-                           FROM presence WHERE ts >= ? AND ts < ? AND {sw}
-                           WINDOW w AS (PARTITION BY mac ORDER BY ts))
-                SELECT mac, sum(CASE WHEN drx > 0 THEN drx ELSE 0 END) AS rx,
-                       sum(CASE WHEN dtx > 0 THEN dtx ELSE 0 END) AS tx,
-                       count(*) FILTER (WHERE online), max(ts) FILTER (WHERE online)
-                FROM s GROUP BY mac ORDER BY rx + tx DESC""",
-            [tr.start, tr.end] + sp).fetchall()
-        # rx/tx are from the router's point of view of the client: client download = router tx
-        return [{"mac": r[0], "download": int(r[2] or 0), "upload": int(r[1] or 0),
-                 "online_minutes": r[3], "last_online": _iso(r[4])} for r in rows]
+                           FROM presence WHERE ts >= ? AND ts < ? AND {sw} AND mac IS NOT NULL
+                           WINDOW w AS (PARTITION BY mac ORDER BY ts)),
+                     p AS (SELECT mac, sum(CASE WHEN drx > 0 THEN drx ELSE 0 END) rx,
+                                  sum(CASE WHEN dtx > 0 THEN dtx ELSE 0 END) tx,
+                                  count(total_rx) counters,
+                                  count(*) FILTER (WHERE online) mins,
+                                  max(ts) FILTER (WHERE online) last_on
+                           FROM s GROUP BY mac),
+                     c AS (SELECT mac, sum(bytes_up) up, sum(bytes_down) down FROM connections
+                           WHERE ts_end >= ? AND ts_end < ? AND {sw} AND mac IS NOT NULL GROUP BY mac),
+                     u AS (SELECT coalesce(p.mac, c.mac) mac, coalesce(p.counters, 0) > 0 router,
+                                  p.rx, p.tx, c.up, c.down, coalesce(p.mins, 0) mins, p.last_on
+                           FROM p FULL OUTER JOIN c ON p.mac = c.mac)
+                SELECT mac,
+                       -- rx/tx are the router's view of the client: client download = router tx
+                       CASE WHEN router THEN tx ELSE down END dl,
+                       CASE WHEN router THEN rx ELSE up END ul,
+                       mins, last_on, router
+                FROM u ORDER BY coalesce(dl, 0) + coalesce(ul, 0) DESC, mins DESC""",
+            [tr.start, tr.end] + sp + [tr.start, tr.end] + sp).fetchall()
+        return [{"mac": r[0], "download": int(r[1] or 0), "upload": int(r[2] or 0),
+                 "online_minutes": r[3], "last_online": _iso(r[4]),
+                 "source": "router" if r[5] else "connections"} for r in rows]
 
     def list_dns(self, scope, tr, search, outcome, limit, offset) -> dict:
         sw, sp = _scope(scope)

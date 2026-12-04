@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render } from '@testing-library/svelte';
 import { parseHash, activityHash, viewHash } from '../lib/routes';
-import { deviceName, groupName, egressLabel, compact, duration, outcomeLabel } from '../features/activity/format';
+import { deviceName, groupName, egressLabel, compact, duration, outcomeLabel, onlineTime, usageSub } from '../features/activity/format';
 import { activityApi } from '../features/activity/api';
 import ShareBar from '../features/activity/components/ShareBar.svelte';
 import BarList from '../features/activity/components/BarList.svelte';
@@ -37,6 +37,16 @@ describe('routes', () => {
 
 describe('activity format', () => {
   const labels = { devices: { 'aa:bb:cc:dd:ee:01': 'Example-PC' }, groups: { g1: { name: 'Work', type: 'vpn', color: null, icon: null } }, networks: {} };
+
+  it('formats usage rows with source and online time', () => {
+    expect(onlineTime(0)).toBe('');
+    expect(onlineTime(45)).toBe('45m');
+    expect(onlineTime(120)).toBe('2h');
+    expect(onlineTime(200)).toBe('3h 20m');
+    const row = { mac: 'm', download: 2048, upload: 0, online_minutes: 90, last_online: null, source: 'connections' };
+    expect(usageSub(row)).toMatch(/flows · 1h 30m online$/);
+    expect(usageSub({ ...row, source: 'router', online_minutes: 0 })).not.toMatch(/flows|online/);
+  });
 
   it('names entities with fallbacks', () => {
     expect(deviceName('aa:bb:cc:dd:ee:01', labels)).toBe('Example-PC');

@@ -78,12 +78,30 @@ restarts) and is dropped after 2 days or a router reboot.
 - **HNAT** offloads WAN-direct flows: conntrack bytes undercount them.
 - **No domain** for DoH / Private DNS / hard-coded IPs, and for connections
   to IPs a device resolved before capture started (warm-up).
-- **gl-clients** only tracks `br-lan` clients on this router; usage of
-  app-created networks needs another source (build step 3).
+- **gl-clients** only tracks `br-lan` clients on this router. Usage of
+  devices on app-created networks is their summed connection bytes
+  (`source: "connections"`, shown as "flows"), which miss HNAT-offloaded
+  traffic and non-internet traffic.
 - dnsmasq lines carry no year/zone: converted with the chunk header's router
   clock and tz. No RTC — timestamps right after a router boot can be off
   until NTP syncs.
 - A router reboot loses the un-pulled spool (about a minute normally).
+
+## Presence and usage
+
+One `presence` row per device per chunk (≈ per minute):
+
+- **gl-clients** (`br-lan`): online flag + rx/tx counters. Usage is the sum of
+  positive counter deltas (a reset after a reboot counts as 0).
+- **Neighbour table** for everyone else on a `br-*` bridge: online when the
+  entry is `REACHABLE`/`DELAY`/`PROBE`/`PERMANENT`. `STALE` is offline unless
+  the device sent DNS or opened a connection in that chunk — idle phones sit in
+  `STALE` for hours. No counters.
+- A device that used the network but has no neighbour entry still gets an
+  online row.
+
+`online_minutes` counts online rows. Usage per device uses the router counters
+when the device has any in the range, else its connection bytes.
 
 ## Storage (DuckDB, `backend/data/activity.duckdb`)
 

@@ -210,7 +210,8 @@ router's DNS once.
   group cards and network cards, Activity button in the device modal), over
   1h–90d. Overview: KPIs, lookups and download over time, top sites by
   lookups and by data, DNS results, traffic by route, top devices / groups /
-  networks, router-counted usage. DNS and Connections tabs are paged,
+  networks, usage and online time per device (router counters on the main
+  LAN, connection bytes — marked "flows" — elsewhere). DNS and Connections tabs are paged,
   searchable logs. Clicking a site opens its detail: names looked up, which
   devices, which servers (and where they are).
 - **Offline-safe**: the router buffers up to 50 MB (about a day) while the app
