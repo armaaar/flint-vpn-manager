@@ -597,11 +597,12 @@ class TestWriteFileScp:
 
         router.write_file("/tmp/small.txt", "hello")
 
-        # connect() calls exec_command('echo ok') first, then write_file calls cat
+        # Atomic: written to a hidden sibling, then mv-ed over the target
         cat_calls = [c for c in router._client.exec_command.call_args_list
                      if "cat >" in str(c)]
         assert len(cat_calls) == 1
-        assert "cat > /tmp/small.txt" in str(cat_calls[0])
+        assert "cat > /tmp/.small.txt.fvpn-tmp" in str(cat_calls[0])
+        assert "mv -f /tmp/.small.txt.fvpn-tmp /tmp/small.txt" in str(cat_calls[0])
         mock_stdout.channel.sendall.assert_called_once_with(b"hello")
 
     def test_large_file_uses_scp(self):
@@ -611,6 +612,10 @@ class TestWriteFileScp:
 
         router = RouterAPI("192.168.8.1", password="test", key_filename="/tmp/key")
         router._client = MagicMock()
+        ok = MagicMock()
+        ok.read.return_value = b""
+        ok.channel.recv_exit_status.return_value = 0
+        router._client.exec_command.return_value = (None, ok, ok)
 
         large_content = "x" * 1_000_001  # Just over 1MB
 
@@ -628,7 +633,9 @@ class TestWriteFileScp:
         assert "-O" in scp_args
         assert "-i" in scp_args
         assert "/tmp/key" in scp_args
-        assert any("root@192.168.8.1:/tmp/large.txt" in arg for arg in scp_args)
+        assert any("root@192.168.8.1:/tmp/.large.txt.fvpn-tmp" in arg for arg in scp_args)
+        assert "mv -f /tmp/.large.txt.fvpn-tmp /tmp/large.txt" in str(
+            router._client.exec_command.call_args_list[-1])
         # Should clean up temp file
         mock_unlink.assert_called_once()
 
@@ -638,6 +645,10 @@ class TestWriteFileScp:
 
         router = RouterAPI("192.168.8.1", password="test")
         router._client = MagicMock()
+        ok = MagicMock()
+        ok.read.return_value = b""
+        ok.channel.recv_exit_status.return_value = 0
+        router._client.exec_command.return_value = (None, ok, ok)
 
         large_content = "x" * 1_000_001
 

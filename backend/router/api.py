@@ -5,16 +5,13 @@ Two-layer architecture:
   - **Feature layer**: RouterPolicy, RouterTunnel, RouterFirewall, RouterDevices,
     RouterWireguard, RouterOpenvpn, RouterProtonWG, RouterAdblock, RouterLanAccess
 
-This class provides the SSH transport (connect/exec/write_file/read_file),
-lazy-loads both layers, and exposes backward-compatible delegate methods.
+The SSH transport is inherited from ``shared.router.ssh.RouterSsh``; this
+class lazy-loads both layers and exposes backward-compatible delegate methods.
 """
 
-import os
-import subprocess
-import tempfile
 from typing import Optional
 
-import paramiko
+from shared.router.ssh import RouterSsh
 
 # WireGuard mark base for route policy (matches rtp2.sh)
 WG_MARK_BASE = 0x1000
@@ -26,139 +23,17 @@ MAX_WG_INTERFACES = 5
 PROTON_WG_DIR = "/etc/fvpn/protonwg"
 
 
-class RouterAPI:
-    """SSH-based API for managing the GL.iNet Flint 2 router."""
+class RouterAPI(RouterSsh):
+    """SSH-based API for managing the GL.iNet Flint 2 router.
+
+    The transport (connect/exec/exec_bytes/read_file/write_file/write_bytes,
+    CommandGuard) lives in ``shared.router.ssh.RouterSsh``; this hub adds the
+    lazily-built tool and facade layers. Facades move into their modules
+    during the modular-monolith migration (see backend/modules/CLAUDE.md).
+    """
 
     # Re-export for backward compatibility (ipset_ops, profile_healer, etc.)
     PROTON_WG_DIR = PROTON_WG_DIR
-
-    def __init__(
-        self,
-        host: str,
-        password: Optional[str] = None,
-        username: str = "root",
-        port: int = 22,
-        key_filename: Optional[str] = None,
-    ):
-        self.host = host
-        self.username = username
-        self.password = password
-        self.port = port
-        self.key_filename = key_filename
-        self._client: Optional[paramiko.SSHClient] = None
-
-    # ── SSH Transport ────────────────────────────────────────────────────
-
-    def connect(self):
-        """Establish SSH connection to the router."""
-        if self._client is not None:
-            try:
-                self._client.exec_command("echo ok", timeout=5)
-                return
-            except Exception:
-                self._client = None
-
-        self._client = paramiko.SSHClient()
-        self._client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-
-        connect_kwargs = {
-            "hostname": self.host,
-            "port": self.port,
-            "username": self.username,
-            "timeout": 10,
-        }
-
-        if self.key_filename:
-            connect_kwargs["key_filename"] = self.key_filename
-        elif self.password:
-            connect_kwargs["password"] = self.password
-            connect_kwargs["look_for_keys"] = True
-        else:
-            connect_kwargs["look_for_keys"] = True
-
-        self._client.connect(**connect_kwargs)
-
-    def disconnect(self):
-        """Close SSH connection."""
-        if self._client:
-            self._client.close()
-            self._client = None
-
-    def exec(self, command: str, timeout: int = 30) -> str:
-        """Execute a command via SSH and return stdout."""
-        for attempt in range(2):
-            try:
-                self.connect()
-                _, stdout, stderr = self._client.exec_command(command, timeout=timeout)
-                exit_code = stdout.channel.recv_exit_status()
-                out = stdout.read().decode("utf-8", errors="replace").strip()
-                err = stderr.read().decode("utf-8", errors="replace").strip()
-                if exit_code != 0 and err:
-                    raise RuntimeError(f"Command failed (exit {exit_code}): {err}")
-                return out
-            except (ConnectionResetError, EOFError, paramiko.SSHException) as e:
-                if attempt == 0:
-                    self._client = None
-                    continue
-                raise RuntimeError(f"SSH connection lost: {e}") from e
-
-    def write_file(self, remote_path: str, content: str):
-        """Write a text file to the router (see ``write_bytes``)."""
-        self.write_bytes(remote_path, content.encode("utf-8"))
-
-    def write_bytes(self, remote_path: str, data: bytes):
-        """Write a file to the router.
-
-        Small files (<1MB) use SSH stdin pipe. Large files use a local
-        temp file + ``scp -O`` (the router has no sftp-server) to avoid
-        Dropbear channel buffer limits.
-        """
-        # Dropbear SSH drops large stdin pipes; use scp for files >= 1MB
-        _SCP_THRESHOLD = 1_000_000
-        if len(data) < _SCP_THRESHOLD:
-            self.connect()
-            _, stdout, stderr = self._client.exec_command(
-                f"cat > {remote_path}", timeout=30
-            )
-            stdout.channel.sendall(data)
-            stdout.channel.shutdown_write()
-            stdout.channel.recv_exit_status()
-        else:
-            with tempfile.NamedTemporaryFile(
-                mode="wb", suffix=".tmp", delete=False
-            ) as f:
-                f.write(data)
-                tmp_path = f.name
-            try:
-                scp_args = [
-                    "scp", "-O", "-q",
-                    "-o", "StrictHostKeyChecking=no",
-                    "-o", "UserKnownHostsFile=/dev/null",
-                    "-P", str(self.port),
-                ]
-                if self.key_filename:
-                    scp_args += ["-i", self.key_filename]
-                scp_args += [
-                    tmp_path,
-                    f"{self.username}@{self.host}:{remote_path}",
-                ]
-                result = subprocess.run(
-                    scp_args, capture_output=True, timeout=120
-                )
-                if result.returncode != 0:
-                    raise RuntimeError(
-                        f"scp failed: {result.stderr.decode(errors='replace')}"
-                    )
-            finally:
-                os.unlink(tmp_path)
-
-    def read_file(self, remote_path: str) -> Optional[str]:
-        """Read a file from the router. Returns None if missing or empty."""
-        try:
-            raw = self.exec(f"cat {remote_path} 2>/dev/null || true")
-        except Exception:
-            return None
-        return raw if raw else None
 
     def get_router_fingerprint(self) -> str:
         """Stable identifier for the physical router (br-lan MAC)."""

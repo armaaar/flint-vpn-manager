@@ -799,7 +799,9 @@ class RouterLanAccess:
                 "dhcpv6": "server", "ra": "server", "ra_default": "1",
             }),
         ], "wireless", "network", "firewall", "dhcp")
-        self._ssh.exec(f"ifup fvpn_{zone_id} 2>/dev/null; true")
+        # The one sanctioned ifup: brings up a brand-new fvpn_* bridge that
+        # vpn-client doesn't manage. Tracked for removal (shared/CLAUDE.md).
+        self._ssh.exec(f"ifup fvpn_{zone_id} 2>/dev/null; true", allow_unsafe=("ifupdown",))
         self._reload_wifi_driver()
 
     def delete_network(self, zone_id: str) -> None:
