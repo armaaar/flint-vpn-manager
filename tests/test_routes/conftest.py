@@ -48,6 +48,7 @@ def mock_registry():
     reg.get_router.return_value = reg.router
     reg.get_lan_service.return_value = MagicMock()
     reg.get_bypass_service.return_value = MagicMock()
+    reg.modules = []
     return reg
 
 

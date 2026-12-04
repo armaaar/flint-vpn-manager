@@ -33,7 +33,8 @@ class ServiceRegistry:
         self._lan_service = None
         self._bypass_service = None
         self._split_vpn_service = None
-        self._split_vpn_service = None
+        # Bounded-context modules (backend/modules/*), registered at startup.
+        self.modules: list = []
 
     def get_proton(self) -> ProtonAPI:
         """Lazy-init ProtonAPI."""
@@ -78,6 +79,25 @@ class ServiceRegistry:
             from services.split_vpn_service import SplitVpnService
             self._split_vpn_service = SplitVpnService(self.get_router())
         return self._split_vpn_service
+
+    def unlock_modules(self, ctx) -> None:
+        """Run every module's on_unlock; one failing never blocks the others."""
+        import logging
+        for m in self.modules:
+            try:
+                m.on_unlock(ctx)
+            except Exception as e:
+                logging.getLogger("flintvpn").warning(
+                    f"Module {getattr(m, 'name', m)} on_unlock failed: {e}", exc_info=True)
+
+    def lock_modules(self) -> None:
+        import logging
+        for m in self.modules:
+            try:
+                m.on_lock()
+            except Exception as e:
+                logging.getLogger("flintvpn").warning(
+                    f"Module {getattr(m, 'name', m)} on_lock failed: {e}")
 
     def reset(self):
         """Called on lock — clears service but keeps router/proton for re-unlock."""

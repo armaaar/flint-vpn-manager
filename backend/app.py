@@ -73,6 +73,12 @@ app.register_blueprint(logs_bp)
 app.register_blueprint(bypass_bp)
 app.register_blueprint(split_vpn_bp)
 
+# Bounded-context modules (backend/modules/*) — blueprints + unlock/lock hooks
+from composition import register_modules       # noqa: E402
+from service_registry import registry as _registry  # noqa: E402
+
+register_modules(app, _registry)
+
 
 # ── Static Files ─────────────────────────────────────────────────────────────
 

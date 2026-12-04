@@ -173,6 +173,15 @@ def perform_unlock(master_password: str) -> None:
             log.warning(f"Auto-optimizer start failed: {e}")
         log.info(f"Unlock timing: optimizer={time.time()-t:.2f}s")
 
+        # Bounded-context modules (backend/modules/*)
+        t = time.time()
+        from shared.module import UnlockContext
+        _registry.unlock_modules(UnlockContext(
+            router=router, secrets=secrets,
+            bridges={"legacy_registry": _registry},
+        ))
+        log.info(f"Unlock timing: modules={time.time()-t:.2f}s")
+
         log.info(f"Unlock timing: TOTAL={time.time()-t_total:.2f}s")
 
 
@@ -224,6 +233,7 @@ def api_lock():
             _registry._split_vpn_service.stop_monitor()
     except Exception as e:
         log.warning(f"Failed to stop split VPN monitor on lock: {e}")
+    _registry.lock_modules()
     _registry.reset()
     try:
         stop_tracker()
