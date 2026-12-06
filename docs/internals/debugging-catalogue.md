@@ -515,6 +515,7 @@ Paste-ready reminders to skim before acting on the router.
 - **`ipset=` directives in dnsmasq need a full restart**, not SIGHUP, to take effect.
 - **`killall -HUP dnsmasq` works for hosts file changes** but not for removing `addn-hosts` entries that came from deleted conf-dir files — those need a full restart.
 - **Proton-wg DNS port = `2000 + (mark >> 12) * 100 + 53`** → 2653, 2753, 2953, 3553.
+- **dnsmasq's upstream queries carry the asking client's fwmark** (GL `dns_mark.ko`). Any route the router's own DNS depends on must win over the fwmark rules too, not only over the main table. Example: split-VPN DNS servers need prio-80 `to <dns>` rules, otherwise a client marked `0x8000` sends the query to the WAN. Test with `ip route get <dns> mark 0x8000`. No tcpdump on the router: compare the client IP in `/tmp/fvpn_dnslog_*.log` (forwarded, never a reply) with `conntrack -L | grep dst=<dns>` (WAN source, `[UNREPLIED]`).
 
 ### BusyBox tooling
 - No `nc -z / -w`. No `date +%N`. No `nslookup -p`. No `grep -P`. No `unshare`. `sleep` takes whole seconds only. `timeout` can't run shell functions. Use `curl -sf --max-time N` for port/latency tests.

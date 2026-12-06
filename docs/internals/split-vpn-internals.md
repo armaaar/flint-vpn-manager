@@ -71,7 +71,14 @@ and is NATed out of the WAN (`MASQUERADE -s 10.250.N.2`), i.e. **not**
 through Proton — corporate gateways often block VPN exit IPs.
 
 The VPN's DNS servers get host routes `/32 via 10.250.N.2` so dnsmasq (on
-the router) can query them through the tunnel.
+the router) can query them through the tunnel, **plus** a prio-80 rule
+`to <dns>/32 lookup 1010+N`. GL's `dns_mark.ko` copies the asking client's
+mark onto dnsmasq's upstream query. With the group's Proton tunnel off, the
+client's DNS carries `TUNNEL100`'s `0x8000`, and `fwmark 0x8000 lookup 1008`
+(prio 100, table 1008 = WAN) beats the main/9910 routes. The query went out
+`eth1` and was never answered (seen live 2026-12-06: router-side `nslookup`
+worked, the work laptop's lookups all timed out). Check with
+`ip route get <dns> mark 0x8000` — it must say `dev fvsvNh`.
 The router's own traffic into the namespace is SNATed to `10.250.N.1`
 (nat chain `FVPN_SPLITVPN_NAT`, `-o fvsvNh --src-type LOCAL`). Seen live:
 dnsmasq sometimes sent work-DNS queries from the WAN address

@@ -10,6 +10,10 @@ SPLITVPN_MARK_BASE = 0xA000          # slot N → mark 0xA000 + N*0x1000
 SPLITVPN_MASK = "0xf000"
 SPLITVPN_TABLE_BASE = 1010           # slot N → table 1010 + N
 SPLITVPN_PRIORITY = 90               # before bypass (100) and tunnels (6000)
+# `to <VPN DNS> lookup <slot table>`: dnsmasq's upstream query inherits the
+# client's mark (GL dns_mark.ko), so it must outrank every fwmark rule —
+# 0x8000 (prio 100, → WAN) would otherwise send it out eth1, unanswered.
+SPLITVPN_DNS_PRIORITY = 80
 SPLITVPN_CHAIN = "FVPN_SPLITVPN"
 SPLITVPN_FWD_CHAIN = "FVPN_SPLITVPN_FWD"
 SPLITVPN_NAT_CHAIN = "FVPN_SPLITVPN_NAT"

@@ -47,6 +47,7 @@ from modules.split_vpn.domain.constants import (
     SPLITVPN_IPSET_PREFIX,
     SPLITVPN_MARK_BASE,
     SPLITVPN_MASK,
+    SPLITVPN_DNS_PRIORITY,
     SPLITVPN_MAX,
     SPLITVPN_PRIORITY,
     SPLITVPN_SCRIPT_PATH,
@@ -459,6 +460,7 @@ def build_routing_commands(instances: list[dict]) -> list[str]:
         mark, table = slot_mark(slot), slot_table(slot)
         cmds += [
             f"while ip rule del fwmark {mark}/{SPLITVPN_MASK} lookup {table} 2>/dev/null; do :; done",
+            f"while ip rule del priority {SPLITVPN_DNS_PRIORITY} lookup {table} 2>/dev/null; do :; done",
             f"ip route flush table {table} 2>/dev/null; true",
             # unreferenced now that the chain is flushed; recreated per instance
             f"ipset destroy {slot_src_ipset(slot)} 2>/dev/null; true",
@@ -510,12 +512,18 @@ def build_routing_commands(instances: list[dict]) -> list[str]:
             f"! -s {n['host_ip']} -j SNAT --to-source {n['host_ip']}",
         ]
         # The VPN's DNS servers are only reachable through the tunnel; dnsmasq
-        # queries them from the router itself, so give them a host route.
+        # queries them from the router itself, so give them a host route. GL's
+        # dns_mark.ko stamps that upstream query with the asking client's mark
+        # — 0x8000 for a group whose tunnel is off — and `fwmark 0x8000 lookup
+        # 1008` (prio 100, → WAN) would win, so the query leaves via eth1 and
+        # is never answered. A `to` rule ahead of every fwmark rule pins it to
+        # the slot table (which also fails closed while the tunnel is down).
         for dns in inst.get("dns_servers", []):
             if _is_ipv4(dns):
-                cmds.append(
-                    f"ip route replace {dns}/32 via {n['ns_ip']} dev {n['host_if']} 2>/dev/null; true"
-                )
+                cmds += [
+                    f"ip route replace {dns}/32 via {n['ns_ip']} dev {n['host_if']} 2>/dev/null; true",
+                    f"ip rule add to {dns}/32 lookup {table} priority {SPLITVPN_DNS_PRIORITY}",
+                ]
 
     if instances:
         cmds += [

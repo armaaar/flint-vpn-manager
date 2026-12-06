@@ -107,10 +107,21 @@ class TestRoutingCommands:
         joined = "\n".join(build_routing_commands([self._inst()]))
         assert "ip route replace 10.0.0.53/32 via 10.250.0.2 dev fvsv0h" in joined
 
+    def test_dns_servers_outrank_client_marks(self):
+        # dnsmasq's upstream query carries the client's mark (dns_mark.ko);
+        # 0x8000 (prio 100 → WAN) must not win over the namespace route.
+        cmds = build_routing_commands([self._inst(slot=1, dns_servers=["10.0.0.53", "bad"])])
+        assert "ip rule add to 10.0.0.53/32 lookup 1011 priority 80" in cmds
+        assert not any("bad" in c for c in cmds)
+        # removed for every slot first, so a reapply never duplicates it
+        cleanup = "while ip rule del priority 80 lookup 1011 2>/dev/null; do :; done"
+        assert cmds.index(cleanup) < cmds.index("ip rule add to 10.0.0.53/32 lookup 1011 priority 80")
+
     def test_cleans_every_slot_and_drops_chains_when_empty(self):
         joined = "\n".join(build_routing_commands([]))
         for mark, table in (("0xa000", 1010), ("0xd000", 1013)):
             assert f"ip rule del fwmark {mark}/0xf000 lookup {table}" in joined
+            assert f"ip rule del priority 80 lookup {table}" in joined
         assert "iptables -t mangle -X FVPN_SPLITVPN" in joined
         assert "-I ROUTE_POLICY" not in joined
 
