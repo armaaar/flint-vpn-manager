@@ -16,6 +16,9 @@ import re
 from typing import TYPE_CHECKING
 
 from shared.router.coordination.chain_order import ChainOrder
+from shared.router.coordination.dnsmasq import (
+    CONF_GLOB_DIR, CONF_PREFIX, STANDALONE_PREFIX, standalone_kill_shell, standalone_start_shell,
+)
 from shared.router.coordination.uci_lock import uci_atomic
 
 # Router artifacts owned by this module
@@ -26,7 +29,10 @@ BYPASS_PRIORITY = 100
 BYPASS_CHAIN = "FVPN_BYPASS"
 BYPASS_IPSET_PREFIX = "fvpn_byp_"
 BYPASS_SCRIPT_PATH = "/etc/fvpn/vpn_bypass.sh"
-BYPASS_DNSMASQ_CONF = "/tmp/dnsmasq.d/fvpn_bypass.conf"
+# Conf-dir of the main dnsmasq; each tunnel's instance reads "<dir>.<iface>".
+DNSMASQ_CONF_DIR = "/tmp/dnsmasq.d"
+BYPASS_DNSMASQ_FILE = "fvpn_bypass.conf"
+BYPASS_DNSMASQ_CONF = f"{DNSMASQ_CONF_DIR}/{BYPASS_DNSMASQ_FILE}"
 
 if TYPE_CHECKING:
     from shared.router.tools.iptables import Ip6tables, Iptables
@@ -111,10 +117,9 @@ class RouterVpnBypass:
         # Only when the file actually changed: a restart blips DNS for every
         # device, and this runs on every unlock.
         changed = self._write_dnsmasq_config(enabled)
-        if changed:
-            self._ssh.exec(
-                "/etc/init.d/dnsmasq restart >/dev/null 2>&1 &"
-            )
+        if changed:   # domains changed: drop IPs learned for the old ones
+            self._ssh.exec("; ".join(self._reset_domain_ipsets(enabled)) or "true")
+        self._restart_dnsmasq(changed)
 
     @uci_atomic
     def cleanup(self) -> None:
@@ -129,8 +134,10 @@ class RouterVpnBypass:
         self._iproute.rule_del(BYPASS_MARK, BYPASS_MASK, BYPASS_TABLE)
         self._iproute.route_flush_table(BYPASS_TABLE)
 
-        self._ssh.exec(f"rm -f {BYPASS_DNSMASQ_CONF}")
-        self._ssh.exec("/etc/init.d/dnsmasq restart >/dev/null 2>&1 &")
+        dirs = self._dnsmasq_conf_dirs()
+        for conf_dir in dirs:
+            self._ssh.exec(f"rm -f {conf_dir}/{BYPASS_DNSMASQ_FILE}")
+        self._restart_dnsmasq(dirs)
 
         self._ssh.exec(f"rm -f {BYPASS_SCRIPT_PATH}")
         self._uci.delete(f"firewall.fvpn_vpn_bypass")
@@ -179,7 +186,11 @@ class RouterVpnBypass:
                 if cidrs or has_domains:
                     ipset_name = self._block_ipset_name(exc["id"], bi)
                     cmds.append(f"ipset create {ipset_name} hash:net -exist")
-                    cmds.append(f"ipset flush {ipset_name}")
+                    # Never flush learned domain IPs here (this also runs on every
+                    # firewall reload): dnsmasq only adds an IP when upstream
+                    # answers, so cached names would leave via the VPN again.
+                    if not has_domains:
+                        cmds.append(f"ipset flush {ipset_name}")
                     for cidr in cidrs:
                         cmds.append(f"ipset add {ipset_name} {cidr} -exist")
 
@@ -333,11 +344,48 @@ class RouterVpnBypass:
         self._ssh.write_file(BYPASS_SCRIPT_PATH, script)
         self._ssh.exec(f"chmod +x {BYPASS_SCRIPT_PATH}")
 
-    def _write_dnsmasq_config(self, enabled: list[dict]) -> bool:
-        """Write dnsmasq ipset config for domain-based bypass rules.
+    def _reset_domain_ipsets(self, enabled: list[dict]) -> list[str]:
+        """Commands resetting domain blocks' ipsets to their static CIDRs."""
+        cmds = []
+        for exc in enabled:
+            for bi, block in enumerate(exc.get("rule_blocks", [])):
+                rules = block.get("rules", [])
+                if not any(r.get("type") == "domain" for r in rules):
+                    continue
+                name = self._block_ipset_name(exc["id"], bi)
+                cmds.append(f"ipset flush {name}")
+                cmds += [f"ipset add {name} {r['value']} -exist" for r in rules
+                         if r.get("type") == "cidr" and _SAFE_CIDR_RE.match(r.get("value", ""))]
+        return cmds
+
+    def _dnsmasq_conf_dirs(self) -> list[str]:
+        """Conf-dirs of every dnsmasq instance, the main one first.
+
+        A device in a VPN group resolves through its tunnel's own instance, so
+        a rule only in the main one never sees that device's lookups.
+        """
+        out = self._ssh.exec(f"ls -d {DNSMASQ_CONF_DIR}.* 2>/dev/null || true")
+        pattern = re.escape(DNSMASQ_CONF_DIR) + r"\.\w+"
+        extra = [d for d in str(out).split() if re.fullmatch(pattern, d)]
+        return [DNSMASQ_CONF_DIR, *sorted(extra)]
+
+    def _restart_dnsmasq(self, conf_dirs: list[str]) -> None:
+        """Restart, in the background, the instances reading *conf_dirs*."""
+        ifaces = [d[len(DNSMASQ_CONF_DIR) + 1:] for d in conf_dirs]
+        standalone = [i for i in ifaces if i.startswith(STANDALONE_PREFIX)]
+        if len(standalone) < len(ifaces):   # GL's instances restart together
+            self._ssh.exec("/etc/init.d/dnsmasq restart >/dev/null 2>&1 &")
+        for iface in standalone:
+            conf = f"{CONF_GLOB_DIR}/{CONF_PREFIX}{iface}"
+            self._ssh.exec(
+                f"[ -f {conf} ] && ({standalone_kill_shell(conf)}; sleep 1; "
+                f"{standalone_start_shell(conf)}) >/dev/null 2>&1 &")
+
+    def _write_dnsmasq_config(self, enabled: list[dict]) -> list[str]:
+        """Write the ipset config for domain rules into every instance's conf-dir.
 
         Each block with domain rules gets its own ipset→dnsmasq mapping.
-        Returns True if the file changed (i.e. dnsmasq must be restarted).
+        Returns the conf-dirs whose file changed (their dnsmasq must restart).
         """
         lines = ["# Flint VPN Manager bypass — auto-generated dnsmasq ipset config"]
         has_domains = False
@@ -356,18 +404,22 @@ class RouterVpnBypass:
                 domain_path = "/".join(domains)
                 lines.append(f"ipset=/{domain_path}/{ipset_name}")
 
-        current = self._ssh.read_file(BYPASS_DNSMASQ_CONF)
-        if has_domains:
-            content = "\n".join(lines) + "\n"
-            if current is not None and current.strip() == content.strip():
-                return False
-            self._ssh.exec("mkdir -p /tmp/dnsmasq.d")
-            self._ssh.write_file(BYPASS_DNSMASQ_CONF, content)
-            return True
-        if current is None:
-            return False
-        self._ssh.exec(f"rm -f {BYPASS_DNSMASQ_CONF}")
-        return True
+        content = "\n".join(lines) + "\n"
+        changed = []
+        for conf_dir in self._dnsmasq_conf_dirs():
+            path = f"{conf_dir}/{BYPASS_DNSMASQ_FILE}"
+            current = self._ssh.read_file(path)
+            if has_domains:
+                if current is not None and current.strip() == content.strip():
+                    continue
+                self._ssh.exec(f"mkdir -p {conf_dir}")
+                self._ssh.write_file(path, content)
+            elif current is not None:
+                self._ssh.exec(f"rm -f {path}")
+            else:
+                continue
+            changed.append(conf_dir)
+        return changed
 
     # ── Helpers ─────────────────────────────────────────────────────────
 

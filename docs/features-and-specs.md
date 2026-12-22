@@ -110,7 +110,7 @@ Pre-marks matching packets with fwmark `0x8000/0xf000` in a `FVPN_BYPASS` mangle
 ### Persistence
 - Exception config stored in `config.json` under `vpn_bypass` (local-only)
 - Router-side: firewall include script `/etc/fvpn/vpn_bypass.sh` (survives firewall reload and reboot)
-- dnsmasq config at `/etc/dnsmasq.d/fvpn_bypass.conf` for domain rules
+- dnsmasq config `fvpn_bypass.conf` for domain rules, in every instance's conf-dir (`/tmp/dnsmasq.d` and `/tmp/dnsmasq.d.<iface>`): grouped devices resolve through their tunnel's own dnsmasq
 - Reapplied on every app unlock
 
 ### UI

@@ -336,3 +336,57 @@ def test_unchanged_domain_config_does_not_restart_dnsmasq():
     ssh.exec.reset_mock()
     RouterVpnBypass(MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(), ssh).apply_all(exc, {})
     assert any("dnsmasq restart" in c.args[0] for c in ssh.exec.call_args_list)
+
+
+def _adapter_with_dirs(files: dict):
+    """Adapter over a router with a main, a kernel-WG and a proton-wg dnsmasq."""
+    ssh = MagicMock()
+    ssh.exec.side_effect = lambda cmd, **kw: (
+        "/tmp/dnsmasq.d.protonwg0\n/tmp/dnsmasq.d.wgclient2\n" if cmd.startswith("ls -d") else "")
+    ssh.read_file.side_effect = files.get
+    ssh.write_file.side_effect = files.__setitem__
+    adapter = RouterVpnBypass(MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(), ssh)
+    return adapter, ssh
+
+
+DOMAIN_EXC = [{"id": "byp_aa", "enabled": True, "scope": "global",
+               "rule_blocks": [{"rules": [{"type": "domain", "value": "example.com"}]}]}]
+
+
+def test_domain_rules_reach_every_dnsmasq_instance():
+    """Grouped devices resolve through their tunnel's dnsmasq, not the main one."""
+    files = {}
+    adapter, ssh = _adapter_with_dirs(files)
+    changed = adapter._write_dnsmasq_config(DOMAIN_EXC)
+    assert changed == ["/tmp/dnsmasq.d", "/tmp/dnsmasq.d.protonwg0", "/tmp/dnsmasq.d.wgclient2"]
+    for d in changed:
+        assert "ipset=/example.com/fvpn_byp_aa_b0" in files[f"{d}/fvpn_bypass.conf"]
+    assert adapter._write_dnsmasq_config(DOMAIN_EXC) == []
+
+
+def test_restart_covers_only_the_changed_instances():
+    adapter, ssh = _adapter_with_dirs({})
+    adapter._restart_dnsmasq([])
+    assert not ssh.exec.called
+    adapter._restart_dnsmasq(["/tmp/dnsmasq.d.protonwg0"])
+    calls = [c.args[0] for c in ssh.exec.call_args_list]
+    assert len(calls) == 1 and "dnsmasq.conf.protonwg0" in calls[0]
+    adapter._restart_dnsmasq(["/tmp/dnsmasq.d", "/tmp/dnsmasq.d.wgclient2"])
+    calls = [c.args[0] for c in ssh.exec.call_args_list][1:]
+    assert calls == ["/etc/init.d/dnsmasq restart >/dev/null 2>&1 &"]
+
+
+def test_reapply_keeps_learned_domain_ips_until_the_domains_change():
+    files = {}
+    adapter, ssh = _adapter_with_dirs(files)
+    flush = "ipset flush fvpn_byp_aa_b0"
+
+    def flushed():
+        return any(flush in c.args[0] for c in ssh.exec.call_args_list)
+
+    adapter.apply_all(DOMAIN_EXC, {})
+    assert flushed()
+    assert flush not in files["/etc/fvpn/vpn_bypass.sh"]   # runs on firewall reload
+    ssh.exec.reset_mock()
+    adapter.apply_all(DOMAIN_EXC, {})
+    assert not flushed()

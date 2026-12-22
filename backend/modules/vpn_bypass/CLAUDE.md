@@ -26,5 +26,8 @@ device) that leave via WAN even for VPN groups. Router side:
 - `FVPN_BYPASS` must stay ahead of every tunnel MARK chain in
   `ROUTE_POLICY` — `shared.router.coordination.chain_order` owns that order
   (and the adapter calls `ChainOrder.apply()` after inserting).
+- Domain rules go into **every** dnsmasq conf-dir (main + per tunnel), and a
+  re-apply must not flush learned domain IPs: dnsmasq adds an IP only on an
+  upstream answer, so cached names would fall back to the VPN.
 - Never write `config.json` directly — always `BypassStore.mutate`.
 - Test data: `10.x` / `192.0.2.x` CIDRs, example domains.
