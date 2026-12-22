@@ -56,6 +56,8 @@ src/
 │   │   ├── GroupCard.svelte             # Group card: gradient header, server, connect/disconnect, DnD devices
 │   │   ├── GroupModal.svelte            # Create/edit group: type, protocol, VPN options, name, icon, color
 │   │   ├── ServerPicker.svelte          # 3-level server browser: Country → City → Server
+│   │   ├── ProtonAccountTab.svelte      # Settings tab: Proton session status, login (password → CAPTCHA → 2FA)
+│   │   ├── api.ts                       # Proton account client (/api/vpn-status, /api/proton/*)
 │   │   └── ServersTab.svelte            # Settings tab: auto-optimize, server preferences
 │   │
 │   ├── lan_access/
@@ -144,7 +146,7 @@ Hash routing is parsed in one place, `lib/routes.ts` (`parseHash`, `viewHash`,
 - `#networks` → LanAccessPage
 - `#bypass` → VpnBypassPage
 - `#split-vpns` → SplitVpnPage
-- `#settings` or `#settings/{tab}` → SettingsPage (`#settings/activity` = capture on/off)
+- `#settings` or `#settings/{tab}` → SettingsPage (`#settings/activity` = capture on/off, `#settings/proton` = Proton login)
 - `#activity/{all|network|group|device}/{id}?range=7d` → ActivityPage
 
 ## Features (`src/features/`)

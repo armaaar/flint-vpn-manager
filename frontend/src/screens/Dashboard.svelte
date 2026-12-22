@@ -231,7 +231,8 @@
       {:else if routerIpError}
         <div class="sidebar-info"><span class="nav-icon">🌍</span> Router IP unavailable</div>
       {/if}
-      <a href="#" title="ProtonVPN API session status. 'Ready' means we can fetch servers and generate configs.">
+      <a href="#settings/proton" title="ProtonVPN API session status. 'Ready' means we can fetch servers and generate configs."
+         on:click|preventDefault={() => navigateTo('settings', 'proton')}>
         <span class="nav-icon" style="color: {$protonLoggedIn ? 'var(--green)' : 'var(--red)'}">●</span>
         Proton API: {$protonLoggedIn ? 'Ready' : 'Not logged in'}
       </a>

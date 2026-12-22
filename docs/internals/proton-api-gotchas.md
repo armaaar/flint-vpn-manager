@@ -24,3 +24,14 @@ VPN options are encoded differently per protocol:
 ## Alternative Routing (DoH fallback)
 
 When enabled, Proton API calls fall back to DNS-over-HTTPS through Google/Quad9 DNS when Proton servers are directly unreachable. Handled by the library's `AutoTransport` — no application code needed beyond `set_alternative_routing(True)`.
+
+## Signing in from the dashboard
+
+`ProtonAPI.sign_in()` / `sign_in_2fa()` back `POST /api/proton/login` and `/api/proton/2fa`. Not obvious from the library:
+
+- **CAPTCHA** (HTTP 422, code 9001): likely on a fresh login. The error carries a `HumanVerificationToken`. The user solves `https://verify.proton.me/?methods=captcha&token=<token>`, then the login is repeated with the **same** token in `x-pm-human-verification-token` plus `x-pm-human-verification-token-type: captcha`. The library's `async_human_verif_provide_token()` is an empty stub and `VPNSession.login()` takes no headers, so we call `async_authenticate(additional_headers=…)` directly. The library's `HumanVerificationMethods` property only reads `Details.Methods`; we also accept `Details.HumanVerificationMethods`.
+- The server keeps nothing between the CAPTCHA steps: the browser sends the username and password again with the token.
+- **A wrong 2FA code usually ends the session** (code 8002 clears it). The API answers `restart: true` and the user starts again from the password.
+- `get_session_for()` creates a new session object, so per-session choices (alternative routing) are applied again.
+- `is_logged_in` is true before the account data is loaded. If `fetch_session_data()` fails, signing in again only repeats that fetch.
+- Never log request bodies or exception text from this path, only types and codes.

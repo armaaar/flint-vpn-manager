@@ -14,6 +14,14 @@ interface RequestOptions {
   headers?: Record<string, string>;
 }
 
+/** A failed request; `data` is the JSON body, for callers that need more than the message. */
+export class ApiError extends Error {
+  constructor(message: string, readonly data: Record<string, unknown> = {}) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 export async function request<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
   const res = await fetch(BASE + path, {
     headers: { 'Content-Type': 'application/json' },
@@ -21,7 +29,7 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data?.error || `Request failed: ${res.status}`);
+  if (!res.ok) throw new ApiError(data?.error || `Request failed: ${res.status}`, data ?? {});
   return data as T;
 }
 

@@ -22,10 +22,17 @@ Usage:
 import base64
 import logging
 import re
+import threading
 import time
 from typing import Optional
+from urllib.parse import urlencode
 
 from proton.session.api import sync_wrapper
+from proton.session.exceptions import (
+    ProtonAPIAuthenticationNeeded,
+    ProtonAPIError,
+    ProtonAPIHumanVerificationNeeded,
+)
 from proton.vpn.core.api import ProtonVPNAPI
 from proton.vpn.core.session_holder import ClientTypeMetadata
 from proton.vpn.session.dataclasses import LoginResult
@@ -38,6 +45,16 @@ from proton.vpn.session.servers.types import (
     TierEnum,
 )
 from proton.vpn.connection.constants import CA_CERT
+
+from modules.vpn_routing.application.proton_login import (
+    CAPTCHA_REQUIRED,
+    LOGGED_IN,
+    TWOFA_REQUIRED,
+    BadCredentialsError,
+    LoginStep,
+    ProtonUnavailableError,
+    TwoFactorError,
+)
 
 log = logging.getLogger("flintvpn")
 
@@ -66,6 +83,26 @@ NETSHIELD_DNS_V6 = {
 }
 
 
+def _run_login(step) -> LoginStep:
+    """Run one sign-in coroutine; anything unexpected → ProtonUnavailableError.
+
+    Logs only the exception type: its text may hold what the user typed.
+    """
+    async def run():
+        return await step
+
+    try:
+        return sync_wrapper(run)()
+    except (BadCredentialsError, TwoFactorError, ProtonUnavailableError):
+        raise
+    except ProtonAPIError as e:
+        log.warning(f"Proton login failed: HTTP {e.http_code}, code {e.body_code}")
+        raise ProtonUnavailableError(f"Proton refused the sign-in: {e.error}") from None
+    except Exception as e:
+        log.warning(f"Proton login failed: {type(e).__name__}")
+        raise ProtonUnavailableError("Could not complete the sign-in with Proton. Try again.") from None
+
+
 class ProtonAPI:
     """Synchronous wrapper around ProtonVPN's official async API."""
 
@@ -75,6 +112,8 @@ class ProtonAPI:
         self._sync_login = sync_wrapper(self._api.login)
         self._sync_2fa = sync_wrapper(self._api.submit_2fa_code)
         self._sync_logout = sync_wrapper(self._api.logout)
+        self._login_lock = threading.Lock()   # one sign-in step at a time
+        self._alternative_routing: Optional[bool] = None   # None = library default
 
     def set_alternative_routing(self, enabled: bool):
         """Enable or disable alternative routing (DoH-based transport fallback).
@@ -83,6 +122,7 @@ class ProtonAPI:
         DNS-over-HTTPS routing through third-party infrastructure when
         Proton's servers are directly unreachable. Useful in censored networks.
         """
+        self._alternative_routing = enabled
         try:
             session = self._api._session_holder.session
             if hasattr(session, '_transport'):
@@ -132,6 +172,77 @@ class ProtonAPI:
     def submit_2fa(self, code: str) -> LoginResult:
         """Submit 2FA/TOTP code after login returned twofa_required=True."""
         return self._sync_2fa(code)
+
+    # ── Dashboard sign-in ────────────────────────────────────────────────
+
+    def sign_in(self, username: str, password: str,
+                captcha_token: Optional[str] = None) -> LoginStep:
+        """Password step. ``captcha_token``: the token of a CAPTCHA the user has
+        just solved. Raises BadCredentialsError / ProtonUnavailableError."""
+        with self._login_lock:
+            return _run_login(self._sign_in(username, password, captcha_token))
+
+    def sign_in_2fa(self, code: str) -> LoginStep:
+        """2FA step after ``twofa_required``. Raises TwoFactorError /
+        ProtonUnavailableError."""
+        with self._login_lock:
+            return _run_login(self._sign_in_2fa(code))
+
+    async def _sign_in(self, username, password, captcha_token) -> LoginStep:
+        if self.is_logged_in:
+            return await self._finish_login(self._api._session_holder.session)
+
+        # The library's own login() can't pass headers, which is how a solved
+        # CAPTCHA is handed back (its async_human_verif_provide_token is a stub).
+        session = self._api._session_holder.get_session_for(username)
+        if self._alternative_routing is not None:
+            self.set_alternative_routing(self._alternative_routing)  # new session object
+        headers = {
+            "x-pm-human-verification-token-type": "captcha",
+            "x-pm-human-verification-token": captcha_token,
+        } if captcha_token else None
+        try:
+            accepted = await session.async_authenticate(
+                username, password, additional_headers=headers)
+        except ProtonAPIHumanVerificationNeeded as e:
+            token = e.HumanVerificationToken
+            # The library only reads "Methods"; accept the other name too. No list
+            # at all: try the CAPTCHA rather than give up.
+            details = e.json_data.get("Details") or {}
+            methods = (details.get("HumanVerificationMethods") or details.get("Methods")
+                       or ["captcha"])
+            if not token or "captcha" not in methods:
+                raise ProtonUnavailableError(
+                    "Proton asks for a verification this app doesn't support. "
+                    "Try again later.") from None
+            query = urlencode({"methods": "captcha", "token": token})
+            return LoginStep(CAPTCHA_REQUIRED, f"https://verify.proton.me/?{query}", token)
+        if not accepted:
+            raise BadCredentialsError("Wrong Proton username or password")
+        if session.needs_twofa:
+            return LoginStep(TWOFA_REQUIRED)
+        return await self._finish_login(session)
+
+    async def _sign_in_2fa(self, code) -> LoginStep:
+        session = self._api._session_holder.session
+        if not session.authenticated:
+            raise TwoFactorError("The sign-in expired. Enter your password again.", restart=True)
+        if session.needs_twofa:
+            try:
+                accepted = await session.async_validate_2fa_code(code)
+            except ProtonAPIAuthenticationNeeded:
+                raise TwoFactorError("Wrong 2FA code. Proton ended the sign-in, "
+                                     "enter your password again.", restart=True) from None
+            if not accepted:
+                raise TwoFactorError("Wrong 2FA code", restart=False)
+        return await self._finish_login(session)
+
+    @staticmethod
+    async def _finish_login(session) -> LoginStep:
+        """Load the account data; its absence would leave no server list."""
+        if not session.loaded:
+            await session.fetch_session_data()
+        return LoginStep(LOGGED_IN)
 
     def logout(self):
         """Log out and clear session."""

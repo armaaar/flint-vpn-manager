@@ -23,8 +23,8 @@ profile store + its router backup. Read first:
   `tunnel`, `firewall`, `devices` = `router_assignments`, `wireguard`,
   `openvpn`, `proton_wg`, plus `ipset_ops`, `noint`), `proton_api`,
   `latency_probe`.
-- `adapters/inbound/` — HTTP (`http_profiles`, `http_assignments`), MCP
-  tools, background jobs (`auto_optimizer`, `device_tracker`).
+- `adapters/inbound/` — HTTP (`http_profiles`, `http_assignments`,
+  `http_proton_login` — never log its request bodies), MCP tools, background jobs (`auto_optimizer`, `device_tracker`).
 
 Application code reaches router pieces only through the injected router
 (`router.ipset_ops`, `router.noint`, …), never by importing adapters.

@@ -10,7 +10,7 @@ import pytest
 from flask import Flask
 
 from modules.vpn_routing.adapters.inbound import (
-    http_assignments, http_profiles, http_server_prefs,
+    http_assignments, http_profiles, http_proton_login, http_server_prefs,
 )
 
 
@@ -19,7 +19,7 @@ def _app(reg):
         return reg.get_service() if reg.session_unlocked else None
     app = Flask(__name__)
     app.config["TESTING"] = True
-    for factory in (http_profiles, http_assignments, http_server_prefs):
+    for factory in (http_profiles, http_assignments, http_server_prefs, http_proton_login):
         app.register_blueprint(factory.create_blueprint(service))
     return app
 

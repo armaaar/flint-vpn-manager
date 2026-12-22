@@ -20,7 +20,7 @@ from flask import Blueprint
 import shared.persistence.profile_store as ps
 import shared.persistence.secrets_manager as sm
 from modules.vpn_routing.adapters.inbound import (
-    http_assignments, http_profiles, http_server_prefs, http_stream,
+    http_assignments, http_profiles, http_proton_login, http_server_prefs, http_stream,
 )
 from modules.vpn_routing.adapters.inbound.auto_optimizer import start_optimizer, stop_optimizer
 from modules.vpn_routing.adapters.inbound.device_tracker import start_tracker, stop_tracker
@@ -106,6 +106,7 @@ class VpnRoutingModule:
         for child in (http_profiles.create_blueprint(self.service),
                       http_assignments.create_blueprint(self.service),
                       http_server_prefs.create_blueprint(self.service),
+                      http_proton_login.create_blueprint(self.service),
                       http_stream.create_blueprint(self.service, self._devices_service)):
             bp.register_blueprint(child)
         return bp

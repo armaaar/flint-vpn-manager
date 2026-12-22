@@ -19,18 +19,16 @@ Full setup for Flint VPN Manager. If you're just skimming, the [README quick-sta
 - **Python 3.12+** (3.13 tested)
 - **Node.js 20+** (for the one-time frontend build)
 
-### ProtonVPN — desktop app required on the host
+### ProtonVPN — official libraries required on the host
 
-This project does **not** re-implement the ProtonVPN authentication stack. Instead it reuses the official `proton-vpn-api-core` library plus the system keyring (D-Bus secret service) that the ProtonVPN Linux desktop app sets up. In practice this means:
+This project does **not** re-implement the ProtonVPN authentication stack. It uses the official `proton-vpn-api-core` library and the session that library stores (system keyring, or JSON files in `~/.config/Proton` when there is no keyring). In practice this means:
 
-1. **Install the official ProtonVPN Linux desktop app** on the host before installing this project. See the [ProtonVPN Linux download page](https://protonvpn.com/support/official-linux-vpn-ubuntu/) for your distribution. It installs `proton-vpn-api-core` system-wide and wires up the secret service.
-2. **You must log in once via the ProtonVPN app** (or another client using the same libraries). Flint VPN Manager has **no login endpoint of its own** — `ProtonAPI.login()` exists in the code but no route calls it. The app reads whatever session `proton-vpn-api-core` finds in the keyring. The credentials stored in `secrets.enc` are *not* used to authenticate to Proton.
+1. **Make the official Proton libraries importable.** The simplest way is to install the ProtonVPN Linux desktop app, see the [ProtonVPN Linux download page](https://protonvpn.com/support/official-linux-vpn-ubuntu/) for your distribution. It installs `proton-vpn-api-core` system-wide.
+2. **Sign in to Proton once**, either in the dashboard (**Settings → Proton Account**, `http://<host>:5000/#settings/proton`, after unlocking the app) or in the ProtonVPN app on the same host. The dashboard handles 2FA codes and Proton's CAPTCHA (it opens on `verify.proton.me`). The password and code are passed to Proton and not stored; only the session is. The dashboard is plain HTTP, so sign in from the host itself (`http://localhost:5000`) or a network you trust. The credentials stored in `secrets.enc` are *not* used to authenticate to Proton.
 
-   Without a valid keyring session the app still runs and every router-side feature works (tunnels keep running on their persistent certs, device routing, LAN access, adblock, VPN bypass). What you lose is anything needing the Proton API: server names in the UI, server switching, creating VPN groups, the auto-optimizer, and certificate renewal.
+   Without a valid session the app still runs and every router-side feature works (tunnels keep running on their persistent certs, device routing, LAN access, adblock, VPN bypass). What you lose is anything needing the Proton API: server names in the UI, server switching, creating VPN groups, the auto-optimizer, and certificate renewal.
 3. **The Python venv must be created with `--system-site-packages`** so that `import proton_vpn_api_core` picks up the system-wide install. A normal isolated venv will not work.
-4. **A ProtonVPN account** (free or paid). 2FA is supported.
-
-If you cannot or will not install the ProtonVPN desktop app on the host, this project will not run. That constraint is structural, not a packaging oversight — the project deliberately relies on Proton's own libraries to avoid drifting from their auth flow.
+4. **A ProtonVPN account** (free or paid). 2FA codes are supported; security keys are not.
 
 ---
 

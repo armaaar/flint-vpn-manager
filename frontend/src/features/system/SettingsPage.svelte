@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import GeneralTab from './GeneralTab.svelte';
+  import ProtonAccountTab from '../vpn_routing/ProtonAccountTab.svelte';
   import ServersTab from '../vpn_routing/ServersTab.svelte';
   import AdblockTab from '../dns_filtering/AdblockTab.svelte';
   import SecurityTab from './SecurityTab.svelte';
@@ -12,12 +13,15 @@
 
   const tabs = [
     { id: 'general', label: 'General', icon: '⚙' },
+    { id: 'proton', label: 'Proton Account', icon: '👤' },
     { id: 'servers', label: 'Servers', icon: '🌐' },
     { id: 'adblock', label: 'DNS Ad Blocker', icon: '🚫' },
     { id: 'activity', label: 'Activity', icon: '📈' },
     { id: 'security', label: 'Security', icon: '🔒' },
   ];
-  let activeTab = (initialTab && tabs.some(t => t.id === initialTab)) ? initialTab : 'general';
+  let activeTab = 'general';
+  // Follows the hash, so links to a tab work while Settings is already open.
+  $: activeTab = tabs.some(t => t.id === initialTab) ? initialTab : 'general';
 
   function switchTab(id: string) {
     activeTab = id;
@@ -46,6 +50,8 @@
   <div class="tab-content">
     {#if activeTab === 'general'}
       <GeneralTab />
+    {:else if activeTab === 'proton'}
+      <ProtonAccountTab />
     {:else if activeTab === 'servers'}
       <ServersTab />
     {:else if activeTab === 'adblock'}
