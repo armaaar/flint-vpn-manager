@@ -34,6 +34,7 @@ from proton.session.exceptions import (
     ProtonAPIHumanVerificationNeeded,
 )
 from proton.vpn.core.api import ProtonVPNAPI
+from proton.vpn.core.registry import Registry
 from proton.vpn.core.session_holder import ClientTypeMetadata
 from proton.vpn.session.dataclasses import LoginResult
 from proton.vpn.session.key_mgr import KeyHandler
@@ -108,7 +109,9 @@ class ProtonAPI:
 
     def __init__(self):
         metadata = ClientTypeMetadata(type="gui")
-        self._api = ProtonVPNAPI(client_type_metadata=metadata)
+        # Empty registry: the default one imports the desktop backends
+        # (NetworkManager via gi, kill switch). The router does the connecting.
+        self._api = ProtonVPNAPI(client_type_metadata=metadata, registry=Registry())
         self._sync_login = sync_wrapper(self._api.login)
         self._sync_2fa = sync_wrapper(self._api.submit_2fa_code)
         self._sync_logout = sync_wrapper(self._api.logout)

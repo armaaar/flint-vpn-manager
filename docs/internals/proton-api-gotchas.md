@@ -35,3 +35,9 @@ When enabled, Proton API calls fall back to DNS-over-HTTPS through Google/Quad9 
 - `get_session_for()` creates a new session object, so per-session choices (alternative routing) are applied again.
 - `is_logged_in` is true before the account data is loaded. If `fetch_session_data()` fails, signing in again only repeats that fetch.
 - Never log request bodies or exception text from this path, only types and codes.
+
+## Old library versions are refused (HTTP 422, code 5003)
+
+Proton rejects retired `proton-vpn-api-core` versions: "This version of the app is no longer supported". The version sent (`x-pm-appversion`) is the installed library's, so the fix is to update the library, never to fake the header. 4.19.1 was refused in December 2026; 7.0.0 is accepted. An unauthenticated `GET /vpn/v1/location` shows whether a version is accepted, without logging in.
+
+Since 5.x, `ProtonVPNAPI()` imports the desktop backends (NetworkManager through `gi`, kill switch) when it is created. `ProtonAPI` passes an empty `Registry()` instead: the router makes the connections, and `gi` is not in the venv. This needs `proton-vpn-api-core` 5.2.5 or newer.
